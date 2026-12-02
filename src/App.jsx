@@ -539,7 +539,11 @@ export default function App() {
 
   // Staff-side: flips the order to "fulfilled" and emails the requester
   // (silently skipped server-side if they didn't leave an email).
-  async function handleMarkOrderReady(order, pointOfContact) {
+  // extraEmails is an optional comma-separated string — lets whoever's
+  // marking the order ready also (or instead, if they uncheck the
+  // requester) send this to anyone else they choose.
+  async function handleMarkOrderReady(order, pointOfContact, options = {}) {
+    const { includeRequester = true, extraEmails = "" } = options;
     await updateOrder(order.id, {
       status: "fulfilled",
       pointOfContactName: pointOfContact?.name || "",
@@ -550,7 +554,8 @@ export default function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          requesterEmail: order.requesterEmail,
+          requesterEmail: includeRequester ? order.requesterEmail || "" : "",
+          extraEmails,
           requester: { name: order.requesterName, phone: order.requesterPhone },
           items: withCategory(order.items),
           pointOfContact: { name: pointOfContact?.name || "", phone: pointOfContact?.phone || "" },
@@ -563,17 +568,21 @@ export default function App() {
 
   // Staff-side: resends the exact same "ready for pickup" email to the
   // requester on a fulfilled order — for when they say they never got
-  // it, or just to double check. Reuses the point of contact already
-  // saved on the order from when it was first marked ready. Returns
-  // whether it actually went out, so the UI can tell the volunteer if
-  // there's no email on file rather than just claiming success.
-  async function handleResendReadyEmail(order) {
+  // it, or just to double check — or, with extraEmails, to anyone else
+  // (an alternate pickup person, a different point of contact, etc.).
+  // Reuses the point of contact already saved on the order from when
+  // it was first marked ready. Returns whether it actually went out,
+  // so the UI can tell the volunteer if there were no recipients at
+  // all rather than just claiming success.
+  async function handleResendReadyEmail(order, options = {}) {
+    const { includeRequester = true, extraEmails = "" } = options;
     try {
       const res = await fetch("/api/notify-ready", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          requesterEmail: order.requesterEmail,
+          requesterEmail: includeRequester ? order.requesterEmail || "" : "",
+          extraEmails,
           requester: { name: order.requesterName, phone: order.requesterPhone },
           items: withCategory(order.items),
           pointOfContact: { name: order.pointOfContactName || "", phone: order.pointOfContactPhone || "" },
