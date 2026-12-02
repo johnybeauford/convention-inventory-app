@@ -15,15 +15,28 @@ export default async function handler(req, res) {
     return;
   }
 
-  const { requesterEmail, requester, items, pointOfContact } = req.body || {};
+  const { requesterEmail, extraEmails, requester, items, pointOfContact } = req.body || {};
   if (!requester || !Array.isArray(items)) {
     res.status(400).json({ error: "Missing request details or item list." });
     return;
   }
 
-  // No email on file for this requester — nothing to send, but this
-  // isn't an error; staff can still mark the order ready either way.
-  if (!requesterEmail) {
+  // extraEmails is an optional comma-separated string of additional
+  // recipients — lets staff send (or re-send) this email to whomever
+  // they choose, not just the requester's own address on file, same
+  // pattern as the "request submitted" confirmation's extra recipients.
+  const extraList = (extraEmails || "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+  const recipients = [requesterEmail, ...extraList]
+    .map((e) => (e || "").trim())
+    .filter(Boolean)
+    .filter((e, i, arr) => arr.indexOf(e) === i); // de-dupe if they match
+
+  // No recipients at all — nothing to send, but this isn't an error;
+  // staff can still mark the order ready either way.
+  if (recipients.length === 0) {
     res.status(200).json({ ok: true, skipped: "no-email" });
     return;
   }
@@ -74,6 +87,12 @@ export default async function handler(req, res) {
     );
   }
   textLines.push(
+    "Please remember to:",
+    "1) Bring enough volunteers to load/unload the Audio trailer.",
+    "2) You will need two trucks to pull 2 separate trailers. We recommend a half-ton truck to pull the Audio trailer (White Trailer) and a 3/4 ton truck to pull the other circuit inventory (Red Trailer). They both require a 2 5/16\" ball to tow.",
+    ""
+  );
+  textLines.push(
     `Requester: ${requesterName}`,
     `Phone: ${requesterPhone}`,
     "",
@@ -107,6 +126,18 @@ export default async function handler(req, res) {
       </td></tr>`
     : "";
 
+  // A couple of logistics reminders every requester needs regardless
+  // of whether a point of contact was assigned — sits right under
+  // that callout box.
+  const remindersHtml = `
+      <tr><td style="padding: 16px 36px 0;">
+        <div style="font-size:14px; color:#1a1a2e; line-height:1.6;">
+          <strong>Please remember to:</strong>
+          <div style="padding-top:6px;">1) Bring enough volunteers to load/unload the Audio trailer.</div>
+          <div style="padding-top:6px;">2) You will need two trucks to pull 2 separate trailers. We recommend a half-ton truck to pull the Audio trailer (White Trailer) and a 3/4 ton truck to pull the other circuit inventory (Red Trailer). They both require a 2 5/16" ball to tow.</div>
+        </div>
+      </td></tr>`;
+
   const html = `<!DOCTYPE html>
 <html>
 <body style="margin:0; padding:0; background:#eef0f3;">
@@ -125,6 +156,7 @@ export default async function handler(req, res) {
           Hi ${esc(requesterName)},
         </td></tr>
         ${pocBlockHtml}
+        ${remindersHtml}
         <tr><td style="padding: 26px 36px 0;">
           <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:#999; border-bottom:1px solid #eee; padding-bottom:6px;">Request Details</div>
           <div style="font-size:14px; color:#333; padding-top:8px; line-height:1.6;">Requester: ${esc(requesterName)}<br/>Phone: ${esc(requesterPhone)}</div>
@@ -160,7 +192,7 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         from: "CEPC-Lubbock <alerts@notify.jw-inventory.com>",
-        to: [requesterEmail],
+        to: recipients,
         subject: "Your equipment request is ready!",
         html,
         text,
