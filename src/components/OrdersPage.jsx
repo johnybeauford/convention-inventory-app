@@ -224,6 +224,10 @@ function OrderCard({ order, volunteerNames, volunteers, reviewerNames, currentVo
   const [archiving, setArchiving] = useState(false);
   const [resendingReady, setResendingReady] = useState(false);
   const [resendReadyFlash, setResendReadyFlash] = useState(null); // { text, tone: "ok" | "error" } | null
+  const [resendReadyOpen, setResendReadyOpen] = useState(false);
+  const [includeRequesterReady, setIncludeRequesterReady] = useState(Boolean(order.requesterEmail));
+  const [resendReadyExtraEmails, setResendReadyExtraEmails] = useState("");
+  const [readyExtraEmails, setReadyExtraEmails] = useState(""); // for the initial "Mark Ready" send, not the resend above
   const [checklistLightbox, setChecklistLightbox] = useState(null); // { src, name } | null
 
   // Builds a real PDF of this order (see buildOrderPrintPdfBytes below)
@@ -484,24 +488,29 @@ function OrderCard({ order, volunteerNames, volunteers, reviewerNames, currentVo
     setSending(true);
     try {
       const pointOfContact = volunteers.find((v) => v.id === pointOfContactId) || null;
-      await onMarkReady(order, pointOfContact);
+      await onMarkReady(order, pointOfContact, { extraEmails: readyExtraEmails.trim() });
     } finally {
       setSending(false);
     }
   }
 
   // For when a requester says they never got the "ready for pickup"
-  // email, or staff just want to double check — resends the exact same
-  // notice using the point of contact already on file for this order.
+  // email, staff just want to double check, or it needs to go to
+  // someone else entirely (an alternate pickup person, say) — resends
+  // the exact same notice, using the point of contact already on file
+  // for this order, to the requester, the typed-in extra recipients,
+  // or both.
   async function handleResendReady() {
+    const trimmedExtra = resendReadyExtraEmails.trim();
+    if (!includeRequesterReady && !trimmedExtra) return;
     setResendingReady(true);
     setResendReadyFlash(null);
     try {
-      const result = await onResendReadyEmail(order);
+      const result = await onResendReadyEmail(order, { includeRequester: includeRequesterReady, extraEmails: trimmedExtra });
       if (!result?.ok) {
         setResendReadyFlash({ text: "Couldn't send — try again.", tone: "error" });
       } else if (result.skipped === "no-email") {
-        setResendReadyFlash({ text: "No email on file for this requester.", tone: "error" });
+        setResendReadyFlash({ text: "No recipients — nothing on file and no alternate email entered.", tone: "error" });
       } else {
         setResendReadyFlash({ text: "Sent!", tone: "ok" });
       }
@@ -945,6 +954,15 @@ function OrderCard({ order, volunteerNames, volunteers, reviewerNames, currentVo
               ))}
             </select>
           </label>
+          <label style={S.fieldLabel}>
+            Also send ready email to (optional, comma-separated)
+            <input
+              style={S.fieldInput}
+              value={readyExtraEmails}
+              onChange={(e) => setReadyExtraEmails(e.target.value)}
+              placeholder="name@example.com, another@example.com"
+            />
+          </label>
           <button
             style={{ ...S.primaryBtn, marginTop: 10, ...(sending || !pointOfContactId || !allGathered ? S.btnDisabled : {}) }}
             disabled={sending || !pointOfContactId || !allGathered}
@@ -975,19 +993,61 @@ function OrderCard({ order, volunteerNames, volunteers, reviewerNames, currentVo
             </div>
           )}
           <div style={{ ...S.tinyMuted, marginTop: 4 }}>Ready for pickup — waiting on the requester to check items back in.</div>
-          <button style={{ ...S.secondaryBtn, marginTop: 10 }} disabled={resendingReady} onClick={handleResendReady}>
-            {resendingReady ? "Sending…" : "Resend Ready Email to Requester"}
-          </button>
-          {resendReadyFlash && (
-            <div
-              style={{
-                fontSize: 12,
-                fontWeight: 700,
-                marginTop: 6,
-                color: resendReadyFlash.tone === "error" ? "#c0392b" : "#1e8449",
-              }}
-            >
-              {resendReadyFlash.text}
+          {!resendReadyOpen ? (
+            <button style={{ ...S.secondaryBtn, marginTop: 10 }} onClick={() => setResendReadyOpen(true)}>
+              Resend Ready Email
+            </button>
+          ) : (
+            <div style={{ background: "#f7f8fa", borderRadius: 8, padding: "10px 12px", marginTop: 10 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#555", marginBottom: 8 }}>Resend "Ready for Pickup" Email</div>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, marginBottom: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={includeRequesterReady}
+                  disabled={!order.requesterEmail}
+                  onChange={(e) => setIncludeRequesterReady(e.target.checked)}
+                />
+                Requester{order.requesterEmail ? ` (${order.requesterEmail})` : " (no email on file)"}
+              </label>
+              <label style={S.fieldLabel}>
+                Send to instead/also (optional, comma-separated)
+                <input
+                  style={S.fieldInput}
+                  value={resendReadyExtraEmails}
+                  onChange={(e) => setResendReadyExtraEmails(e.target.value)}
+                  placeholder="name@example.com, another@example.com"
+                />
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  style={{ ...S.primaryBtn, marginTop: 0 }}
+                  disabled={resendingReady || (!includeRequesterReady && !resendReadyExtraEmails.trim())}
+                  onClick={handleResendReady}
+                >
+                  {resendingReady ? "Sending…" : "Send"}
+                </button>
+                <button
+                  style={{ ...S.secondaryBtn, marginTop: 0 }}
+                  onClick={() => {
+                    setResendReadyOpen(false);
+                    setResendReadyFlash(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+              {resendReadyFlash && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    marginTop: 8,
+                    color: resendReadyFlash.tone === "error" ? "#c0392b" : "#1e8449",
+                  }}
+                >
+                  {resendReadyFlash.text}
+                </div>
+              )}
             </div>
           )}
           {renderResendBlock()}
