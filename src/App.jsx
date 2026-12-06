@@ -1119,7 +1119,17 @@ export default function App() {
             <FindOrderForm onFind={handleFindOrder} />
             <RequesterForm requester={requester} setRequester={setRequester} />
             <SelectedItemsList items={checkedOutItems} onRemove={handleRemoveFromOrder} />
-            <div style={{ position: "sticky", top: headerHeight, zIndex: 40, background: "#f4f5f7", paddingTop: 6 }}>
+            <div
+              style={{
+                position: "sticky",
+                top: headerHeight,
+                zIndex: 40,
+                background: "#f4f5f7",
+                paddingTop: 6,
+                transform: "translateZ(0)",
+                WebkitTransform: "translateZ(0)",
+              }}
+            >
               <div style={S.toolbar}>
                 <div style={S.searchWrap}>
                   <Icon.search />
@@ -1182,9 +1192,11 @@ export default function App() {
 
       {tab === "inventory" && myOrderPhase === "none" && !reviewOpen && (
         <>
-          {/* Save sits bottom-left and "Review & Submit" bottom-right, far
-              apart, so nobody taps Save when they meant to submit. */}
-          <div style={{ ...S.fabCorner, left: 16, alignItems: "flex-start" }}>
+          {/* Save and "Review & Submit" both float in the lower-right
+              corner, stacked with real space between them (Save above,
+              Review & Submit below) so neither gets tapped by mistake
+              while still both being reachable with one thumb. */}
+          <div style={{ ...S.fabCorner, right: 16, alignItems: "flex-end" }}>
             {!contactInfoComplete && <div style={S.fabHint}>Fill out all Request Details fields to save</div>}
             <button
               style={{ ...S.fabSubmit, ...(contactInfoComplete ? {} : S.fabSubmitOff) }}
@@ -1196,14 +1208,12 @@ export default function App() {
               <span>Save</span>
               {checkedOutItems.length > 0 && <span style={S.fabBadge}>{checkedOutItems.length}</span>}
             </button>
-          </div>
-          {checkedOutItems.length > 0 && (
-            <div style={{ ...S.fabCorner, right: 16, alignItems: "flex-end" }}>
+            {checkedOutItems.length > 0 && (
               <button style={S.fabReview} onClick={() => setReviewOpen(true)}>
                 Review &amp; Submit
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
 
