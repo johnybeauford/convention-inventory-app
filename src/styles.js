@@ -19,7 +19,19 @@ export function colorFor(category) {
 
 export const S = {
   page: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", background: "#f4f5f7", minHeight: "100vh", color: "#1a1a2e" },
-  header: { background: NAVY, color: "#fff", padding: "18px 16px 14px", position: "sticky", top: 0, zIndex: 50 },
+  // transform: translateZ(0) promotes this to its own compositing
+  // layer so it stays pinned to the top on iOS Safari during momentum
+  // scrolling instead of visibly lagging behind the content for a beat.
+  header: {
+    background: NAVY,
+    color: "#fff",
+    padding: "18px 16px 14px",
+    position: "sticky",
+    top: 0,
+    zIndex: 50,
+    transform: "translateZ(0)",
+    WebkitTransform: "translateZ(0)",
+  },
   headerTop: { maxWidth: 1100, margin: "0 auto" },
   headerTitleRow: { display: "flex", alignItems: "center", gap: 10 },
   h1: { margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: 0.2 },
@@ -98,11 +110,26 @@ export const S = {
   saveNoteBtn: { background: NAVY, color: "#fff", border: "none", borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 700, cursor: "pointer" },
   savedFlash: { fontSize: 12, color: "#1e8449", fontWeight: 600 },
 
-  // Floating buttons on the order page: Save bottom-left (light),
-  // "Review & Submit" bottom-right (dark, the main next step). At least
-  // 44px tall so they're easy to tap, and lifted above the iPhone's
-  // home bar.
-  fabCorner: { position: "fixed", bottom: "calc(16px + env(safe-area-inset-bottom))", zIndex: 50, display: "flex", flexDirection: "column", gap: 6, maxWidth: "calc(50% - 24px)" },
+  // Floating buttons on the order page: Save and "Review & Submit"
+  // both stacked in the lower-right corner (Save above, Review & Submit
+  // below, closest to the thumb) so they're always reachable while
+  // scrolling the item list. At least 44px tall so they're easy to tap,
+  // and lifted above the iPhone's home bar. The translateZ(0) forces
+  // this onto its own compositing layer — on iOS Safari a plain
+  // `position: fixed` element can visibly lag or "stick" to the page
+  // content mid-scroll until the scroll settles; promoting it to a
+  // layer keeps it pinned to the viewport the whole time instead.
+  fabCorner: {
+    position: "fixed",
+    bottom: "calc(16px + env(safe-area-inset-bottom))",
+    zIndex: 50,
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+    maxWidth: "calc(100% - 32px)",
+    transform: "translateZ(0)",
+    WebkitTransform: "translateZ(0)",
+  },
   fabSubmit: { display: "flex", alignItems: "center", gap: 6, minHeight: 44, background: "#eef0f5", color: NAVY, border: "1.5px solid #c9ccd4", borderRadius: 22, padding: "0 14px", fontSize: 13, fontWeight: 700, cursor: "pointer", boxShadow: "0 2px 8px rgba(26,26,46,0.15)", whiteSpace: "nowrap" },
   fabReview: { display: "flex", alignItems: "center", minHeight: 44, background: NAVY, color: "#fff", border: "none", borderRadius: 22, padding: "0 16px", fontSize: 13, fontWeight: 700, cursor: "pointer", boxShadow: "0 4px 14px rgba(26,26,46,0.4)", whiteSpace: "nowrap" },
   // Faded look for Save before the details are filled in: solid, not
