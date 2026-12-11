@@ -121,6 +121,11 @@ const BRAND_WORDMARK_TEXT = "CEPC-LUBBOCK";
 const BRAND_WORDMARK_LS = 0.05;
 const BRAND_TAGLINE_TEXT = "CONVENTION EQUIPMENT";
 const BRAND_TAGLINE_LS = 0.12;
+// Same wording/reading order as the final sticker artwork ("please
+// return to CEPC-LUBBOCK"), used by the Rings style instead of the
+// plain "CONVENTION EQUIPMENT" caption the other (now unused) outline
+// styles have.
+const BRAND_RETURN_TAGLINE = "PLEASE RETURN TO";
 
 // The finished sticker artwork the user designed and approved
 // (square + circle versions), embedded directly as JPEGs rather than
@@ -137,18 +142,7 @@ const BRAND_FINAL_STICKER_CIRCLE_DIMS = { width: 900, height: 900 };
 
 const BRAND_STICKER_STYLES = [
   { id: "final", label: "Final", hint: "The approved sticker artwork, embedded exactly as designed." },
-  { id: "solid", label: "Solid", hint: "Full blue badge — most ink, most visible." },
-  { id: "outline", label: "Outline", hint: "Blue ring + text only — low ink." },
-  { id: "outlineRings", label: "Rings", hint: "Double ring for more depth — still low ink." },
-  { id: "outlineArc", label: "Sweep", hint: "Thin ring with a bold accent sweep — low ink." },
-  { id: "outlineFlourish", label: "Seal", hint: "Thin ring with small seal-style ticks — low ink." },
-  {
-    id: "retroBadge",
-    label: "Retro",
-    hint: "Thick ring, bold wordmark band, curved caption — more ink, more flair.",
-  },
-  { id: "stripe", label: "Banner", hint: "Blue band with white text — low ink." },
-  { id: "mark", label: "Mark", hint: "A small blue dot + text — lowest ink." },
+  { id: "outlineRings", label: "Rings", hint: "Double ring, \"please return to\" + wordmark — low ink." },
 ];
 const BRAND_STICKER_STYLE_LABELS = Object.fromEntries(BRAND_STICKER_STYLES.map((s) => [s.id, s.label]));
 
@@ -166,6 +160,14 @@ const BRAND_STICKER_STYLE_LABELS = Object.fromEntries(BRAND_STICKER_STYLES.map((
 // been checked against an actual printed sheet, so it's worth running
 // one test page before committing to a full box of that stock.
 const LABEL_FORMATS = {
+  // Measured off the actual Arlig 2"x2" die-cut template (the stock
+  // this ships on): columns touch edge-to-edge (no horizontal gap),
+  // but rows do not — there's a 1/8" (9pt) gap between them, and the
+  // cells are rounded-corner squares, not sharp corners. Getting this
+  // gap right matters: without it, row 2+ drift further out of
+  // alignment with the real die-cut lines the further down the sheet
+  // they are. cornerRadius matches the label's own rounded corner, for
+  // drawing an accurate alignment-test outline.
   square2: {
     id: "square2",
     label: 'Square 2" (20/sheet)',
@@ -175,6 +177,8 @@ const LABEL_FORMATS = {
     rows: 5,
     cellW: 144,
     cellH: 144,
+    gapY: 9,
+    cornerRadius: 8.4375,
   },
   round2: {
     id: "round2",
@@ -213,10 +217,17 @@ const LABEL_FORMATS = {
 };
 // Derive each format's margins from its grid so the cells are always
 // centered on the sheet, rather than hand-maintaining margins that
-// could drift out of sync with cols/rows/cellW/cellH above.
+// could drift out of sync with cols/rows/cellW/cellH above. gapX/gapY
+// (an explicit gap between columns/rows, on top of the cell size
+// itself) default to 0 — plain touching cells — for any format that
+// doesn't set them; only square2's real template needs a gap today.
 for (const fmt of Object.values(LABEL_FORMATS)) {
-  fmt.marginX = (LABEL_PAGE_W - fmt.cols * fmt.cellW) / 2;
-  fmt.marginY = (LABEL_PAGE_H - fmt.rows * fmt.cellH) / 2;
+  const gapX = fmt.gapX || 0;
+  const gapY = fmt.gapY || 0;
+  fmt.pitchX = fmt.cellW + gapX;
+  fmt.pitchY = fmt.cellH + gapY;
+  fmt.marginX = (LABEL_PAGE_W - (fmt.cols * fmt.cellW + (fmt.cols - 1) * gapX)) / 2;
+  fmt.marginY = (LABEL_PAGE_H - (fmt.rows * fmt.cellH + (fmt.rows - 1) * gapY)) / 2;
   fmt.perSheet = fmt.cols * fmt.rows;
 }
 
@@ -364,10 +375,45 @@ function renderQrJpegBinary(payload) {
 function labelCellBox(slot, fmt) {
   const col = slot % fmt.cols;
   const row = Math.floor(slot / fmt.cols);
-  const x0 = fmt.marginX + col * fmt.cellW;
-  const y1 = LABEL_PAGE_H - fmt.marginY - row * fmt.cellH;
+  // Step by each cell's pitch (cell size + any gap), not just its raw
+  // size — for formats with no gap (gapX/gapY unset) pitch equals
+  // cellW/cellH and this is unchanged from before.
+  const x0 = fmt.marginX + col * fmt.pitchX;
+  const y1 = LABEL_PAGE_H - fmt.marginY - row * fmt.pitchY;
   const y0 = y1 - fmt.cellH;
   return { x0, y0, x1: x0 + fmt.cellW, y1, cx: x0 + fmt.cellW / 2, cy: y0 + fmt.cellH / 2 };
+}
+
+// A rounded rectangle's path, corners as cubic-bezier quarter-arcs
+// (same kappa approximation as pdfCirclePathD) — used for the
+// alignment-test outline on square-die formats, so the printed guide
+// matches the label's own rounded die-cut corner instead of a sharp
+// one. A radius of 0 (or omitted) falls back to a plain sharp-cornered
+// rectangle.
+function pdfRoundedRectPathD(x, y, w, h, r) {
+  if (!r) {
+    return `${x.toFixed(2)} ${y.toFixed(2)} m ${(x + w).toFixed(2)} ${y.toFixed(2)} l ${(x + w).toFixed(2)} ${(y + h).toFixed(2)} l ${x.toFixed(2)} ${(y + h).toFixed(2)} l h`;
+  }
+  const k = r * 0.5523;
+  const x1 = x + r;
+  const x2 = x + w - r;
+  const y1 = y + r;
+  const y2 = y + h - r;
+  return (
+    `${x1.toFixed(2)} ${y.toFixed(2)} m ` +
+    `${x2.toFixed(2)} ${y.toFixed(2)} l ` +
+    `${(x2 + k).toFixed(2)} ${y.toFixed(2)} ${(x + w).toFixed(2)} ${(y1 - k).toFixed(2)} ${(x + w).toFixed(2)} ${y1.toFixed(2)} c ` +
+    `${(x + w).toFixed(2)} ${y2.toFixed(2)} l ` +
+    `${(x + w).toFixed(2)} ${(y2 + k).toFixed(2)} ${(x2 + k).toFixed(2)} ${(y + h).toFixed(2)} ${x2.toFixed(2)} ${(y + h).toFixed(2)} c ` +
+    `${x1.toFixed(2)} ${(y + h).toFixed(2)} l ` +
+    `${(x1 - k).toFixed(2)} ${(y + h).toFixed(2)} ${x.toFixed(2)} ${(y2 + k).toFixed(2)} ${x.toFixed(2)} ${y2.toFixed(2)} c ` +
+    `${x.toFixed(2)} ${y1.toFixed(2)} l ` +
+    `${x.toFixed(2)} ${(y1 - k).toFixed(2)} ${(x1 - k).toFixed(2)} ${y.toFixed(2)} ${x1.toFixed(2)} ${y.toFixed(2)} c h`
+  );
+}
+
+function pdfRoundedRectStrokeOps(x, y, w, h, r, color, lineWidth) {
+  return { type: "strokepath", color, lineWidth, d: `${pdfRoundedRectPathD(x, y, w, h, r)} S` };
 }
 
 // A circle's path, built from 4 cubic-bezier quarter-arcs (the
@@ -734,13 +780,40 @@ function pdfBrandStickerOpsOutlineRings(box, fmt, dieShape) {
   const minDim = Math.min(cellW, cellH);
   const outerPad = Math.max(3, Math.round(minDim * 0.035));
   const outerWidth = Math.max(0.8, minDim * 0.008);
-  const gap = Math.max(3, minDim * 0.028);
+  // A much wider gap than the original hairline pairing — wide enough
+  // to set the "Please Return To" caption riding in the band between
+  // the two rings, instead of tucking it inside the inner ring.
+  const gap = Math.max(8, minDim * 0.1);
   const innerPad = outerPad + gap;
   const innerWidth = Math.max(1.4, minDim * 0.02);
 
   if (dieShape === "circle") {
-    ops.push(pdfCircleStrokeOps(box.cx, box.cy, minDim / 2 - outerPad, PDF_BRAND_COLOR_RGB, outerWidth));
-    ops.push(pdfCircleStrokeOps(box.cx, box.cy, minDim / 2 - innerPad, PDF_BRAND_COLOR_RGB, innerWidth));
+    const outerRadius = minDim / 2 - outerPad;
+    const innerRadius = minDim / 2 - innerPad;
+    ops.push(pdfCircleStrokeOps(box.cx, box.cy, outerRadius, PDF_BRAND_COLOR_RGB, outerWidth));
+    ops.push(pdfCircleStrokeOps(box.cx, box.cy, innerRadius, PDF_BRAND_COLOR_RGB, innerWidth));
+
+    // "Please Return To" curves along the midline of the gap, walking
+    // the same circular path as the rings themselves rather than
+    // sitting as flat text — sized to fit both the arc budget (a
+    // little under the top half of the ring) and the physical gap
+    // between the two strokes, whichever is tighter.
+    const midRadius = (outerRadius + innerRadius) / 2;
+    const gapThickness = outerRadius - outerWidth / 2 - (innerRadius + innerWidth / 2);
+    const arcFitSize = labelPdfFitCurvedFontSize(BRAND_RETURN_TAGLINE, midRadius, 160, false, BRAND_TAGLINE_LS);
+    const taglineSize = Math.max(4, Math.min(arcFitSize, gapThickness * 0.82));
+    ops.push({
+      type: "curvedtext",
+      cx: box.cx,
+      cy: box.cy,
+      radius: midRadius,
+      text: BRAND_RETURN_TAGLINE,
+      font: "F1",
+      size: taglineSize,
+      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
+      blue: true,
+      side: "top",
+    });
   } else {
     ops.push({
       type: "strokerect",
@@ -760,12 +833,40 @@ function pdfBrandStickerOpsOutlineRings(box, fmt, dieShape) {
       color: PDF_BRAND_COLOR_RGB,
       lineWidth: innerWidth,
     });
+
+    // No circular path to follow on a square/rect format — instead
+    // the caption sits flat, centered in the same gap band between
+    // the two rings along the top edge.
+    const gapMidY = box.y0 + cellH - outerPad - gap / 2;
+    const taglineSize = Math.max(4, Math.min(gap * 0.6, cellW * 0.05));
+    ops.push({
+      type: "text",
+      x: box.cx,
+      y: gapMidY - taglineSize * 0.32,
+      text: BRAND_RETURN_TAGLINE,
+      font: "F1",
+      size: taglineSize,
+      blue: true,
+      center: true,
+      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
+    });
   }
 
-  // Text budgets off the inner ring, since that's the real boundary
-  // the wordmark and tagline need to clear.
-  const metrics = brandOutlineTextMetrics(box, fmt, dieShape, innerPad + innerWidth);
-  ops.push(...brandOutlineTextOps(box, metrics, PDF_BRAND_COLOR_RGB));
+  // Wordmark stays centered in the middle of the sticker on its own,
+  // sized off the usable space inside the inner ring.
+  const insetPad = innerPad + innerWidth;
+  const metrics = brandOutlineTextMetrics(box, fmt, dieShape, insetPad);
+  ops.push({
+    type: "text",
+    x: box.cx,
+    y: box.cy - metrics.wordmarkSize * 0.35,
+    text: BRAND_WORDMARK_TEXT,
+    font: "F2",
+    size: metrics.wordmarkSize,
+    blue: true,
+    center: true,
+    letterSpacing: metrics.wordmarkSize * BRAND_WORDMARK_LS,
+  });
   return ops;
 }
 
@@ -1779,6 +1880,59 @@ async function buildLabelSheetPdfBytes(entries, startPos, formatId) {
   return bytes;
 }
 
+// "Print Alignment Test" — a one-page PDF of plain gray outlines, one
+// per label position on the sheet, with no QR/sticker content at all.
+// Meant to be printed on ordinary plain paper and held up against a
+// real sheet of the label stock in front of a light (or taped to a
+// window) to confirm the two line up before committing to the actual
+// labels — the same check used when these label positions were first
+// measured off the real Arlig template. No images are embedded, so
+// this never needs the qrPayload/brand-image machinery the real label
+// sheet PDF does.
+function buildLabelAlignmentTestPdfBytes(formatId) {
+  const fmt = LABEL_FORMATS[formatId] || LABEL_FORMATS.square2;
+  const guideColor = [0.6, 0.6, 0.6];
+  const guideWidth = 0.75;
+  const ops = [];
+  for (let slot = 0; slot < fmt.perSheet; slot++) {
+    const box = labelCellBox(slot, fmt);
+    if (fmt.shape === "circle") {
+      ops.push(pdfCircleStrokeOps(box.cx, box.cy, Math.min(fmt.cellW, fmt.cellH) / 2, guideColor, guideWidth));
+    } else {
+      ops.push(pdfRoundedRectStrokeOps(box.x0, box.y0, fmt.cellW, fmt.cellH, fmt.cornerRadius || 0, guideColor, guideWidth));
+    }
+  }
+  const content = pdfLabelOpsToContentStream(ops);
+
+  const objects = [
+    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${LABEL_PAGE_W} ${LABEL_PAGE_H}] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>\nendobj\n`,
+    `4 0 obj\n<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`,
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+    `6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`,
+  ];
+
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  }
+  const xrefStart = pdf.length;
+  const totalObjs = objects.length + 1;
+  let xref = `xref\n0 ${totalObjs}\n0000000000 65535 f \n`;
+  for (let i = 1; i < totalObjs; i++) {
+    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += xref;
+  pdf += `trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  const bytes = new Uint8Array(pdf.length);
+  for (let i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 0xff;
+  return bytes;
+}
+
 // Each item is a collapsible section (collapsed by default) so
 // browsing doesn't mean scrolling through every code for every item
 // at once. Each item also has its own adjustable "how many codes"
@@ -1884,6 +2038,7 @@ export function QrCodesPage({ items, updateItem }) {
   const [labelQueue, setLabelQueue] = useState([]); // [{ qkey, type: 'qr'|'brand', payload?, label?, shape? }]
   const [labelStartPos, setLabelStartPos] = useState("1");
   const [buildingLabelSheet, setBuildingLabelSheet] = useState(false);
+  const [buildingAlignmentTest, setBuildingAlignmentTest] = useState(false);
   const [labelFormat, setLabelFormat] = useState("square2"); // square2 | round2 | round15
 
   // QR codes only ever print on the square 2x2 stock (a QR is itself
@@ -1969,6 +2124,41 @@ export function QrCodesPage({ items, updateItem }) {
       window.alert("Something went wrong building the label sheet PDF. Please try again.");
     } finally {
       setBuildingLabelSheet(false);
+    }
+  }
+
+  // Builds the plain-paper alignment-test sheet for whichever format is
+  // currently selected — no queue needed, since it's just outlines.
+  async function handlePrintAlignmentTest() {
+    if (buildingAlignmentTest) return;
+    setBuildingAlignmentTest(true);
+    try {
+      const pdfBytes = buildLabelAlignmentTestPdfBytes(effectiveLabelFormatId);
+      const fileName = `Alignment Test - ${effectiveLabelFormat.label}.pdf`;
+
+      if (typeof navigator.canShare === "function") {
+        try {
+          const file = new File([pdfBytes], fileName, { type: "application/pdf" });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: fileName });
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+
+      const blob = new Blob([pdfBytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank");
+      if (!win) {
+        window.alert("Your browser blocked opening the alignment test. Please allow pop-ups for this site and try again.");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (err) {
+      window.alert("Something went wrong building the alignment test PDF. Please try again.");
+    } finally {
+      setBuildingAlignmentTest(false);
     }
   }
 
@@ -2213,6 +2403,15 @@ export function QrCodesPage({ items, updateItem }) {
               <button style={S.addItemBtn} disabled={buildingLabelSheet} onClick={handlePrintLabelSheet}>
                 {buildingLabelSheet ? "Building…" : "Print Label Sheet"}
               </button>
+              <button
+                type="button"
+                style={S.secondaryBtn}
+                disabled={buildingAlignmentTest}
+                onClick={handlePrintAlignmentTest}
+                title="Print a plain-paper outline sheet to check it lines up with your real labels before printing on them"
+              >
+                {buildingAlignmentTest ? "Building…" : "Print Alignment Test"}
+              </button>
               <button style={S.secondaryBtn} onClick={clearLabelQueue}>
                 Clear
               </button>
@@ -2265,7 +2464,9 @@ export function QrCodesPage({ items, updateItem }) {
             {effectiveLabelFormatId === "round15"
               ? " This size's grid hasn't been checked against a real printed sheet yet — worth running one test page before buying a full box."
               : ""}{" "}
-            "Print Label Sheet" opens your device's share sheet so you can print or save it.
+            "Print Label Sheet" opens your device's share sheet so you can print or save it. The first time you use a
+            new box of labels, try "Print Alignment Test" first — print it on plain paper and hold it up to a light
+            against a real label sheet to confirm the outlines line up before printing on the labels themselves.
           </p>
         </div>
       )}
@@ -2759,17 +2960,31 @@ const brandStickerPreviewRingsStyle = {
 };
 const brandStickerPreviewRingsCircleStyle = { ...brandStickerPreviewRingsStyle, borderRadius: "50%" };
 const brandStickerPreviewRingsSquareStyle = { ...brandStickerPreviewRingsStyle, borderRadius: 12 };
+// A much wider gap than the original (12px) so "Please Return To"
+// has real room to sit between the two rings rather than tucked
+// inside the inner one.
 const brandStickerRingsInnerStyle = {
   position: "absolute",
-  inset: 12,
+  inset: 28,
   border: `3px solid ${BRAND_BLUE}`,
   borderRadius: "inherit",
   display: "flex",
-  flexDirection: "column",
   alignItems: "center",
   justifyContent: "center",
-  gap: 6,
 };
+// "Please Return To" rides in the gap band between the outer edge
+// and the inner ring — on the real PDF this curves along the same
+// circular path as the rings; the on-screen mock approximates it as
+// centered flat text in that same band (slight letter-spacing bump
+// stands in for the curve).
+const brandStickerRingsTaglineWrapStyle = {
+  position: "absolute",
+  top: 12,
+  left: 6,
+  right: 6,
+  textAlign: "center",
+};
+const brandStickerRingsTaglineStyle = { ...brandStickerOutlineTaglineStyle, letterSpacing: 1.6 };
 
 // Sweep/Arc: a thin ring, heavier along the bottom — approximated
 // on-screen with uneven border weight (the real PDF uses a true arc).
@@ -2940,10 +3155,11 @@ function BrandStickerPreview({ shape, style }) {
       shape === "circle" ? brandStickerPreviewRingsCircleStyle : brandStickerPreviewRingsSquareStyle;
     return (
       <div style={containerStyle}>
+        <div style={brandStickerRingsTaglineWrapStyle}>
+          <div style={brandStickerRingsTaglineStyle}>Please Return To</div>
+        </div>
         <div style={brandStickerRingsInnerStyle}>
           <div style={brandStickerOutlineWordmarkStyle}>CEPC-LUBBOCK</div>
-          <div style={brandStickerOutlineDividerStyle} />
-          <div style={brandStickerOutlineTaglineStyle}>Convention Equipment</div>
         </div>
       </div>
     );
