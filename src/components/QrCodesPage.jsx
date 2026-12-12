@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { QRBox } from "./QRBox";
 import { Icon } from "./Icon";
@@ -179,6 +179,25 @@ const LABEL_FORMATS = {
     cellH: 144,
     gapY: 9,
     cornerRadius: 8.4375,
+  },
+  // Avery 22806 ("Print-to-the-Edge Square Labels"): also 2"x2", but
+  // only 12 per sheet (3 across x 4 down) instead of 20, on the same
+  // Letter sheet — a different, less dense template than the Arlig
+  // stock above. Avery's own site doesn't publish exact margin/pitch
+  // numbers for it, so this starts from a plain centered grid (same
+  // approach as round15 below) and needs a "Print Alignment Test" page
+  // checked against a real sheet before trusting it for a full batch —
+  // if it's off, nudge marginX/marginY here by however many points it's
+  // off by.
+  avery22806: {
+    id: "avery22806",
+    label: 'Avery 22806 (2"x2", 12/sheet)',
+    shape: "square",
+    allowQr: true,
+    cols: 3,
+    rows: 4,
+    cellW: 144,
+    cellH: 144,
   },
   round2: {
     id: "round2",
@@ -1376,24 +1395,29 @@ function pdfBrandStickerOpsMark(box, fmt, dieShape) {
 }
 
 // Splits the queued entries into pages of fmt.perSheet slots each.
-// Only the very first page is offset by startPos-1 blank slots, so
-// printing can resume partway down a sheet that's already missing a
-// few labels — every page after that fills from slot 0.
-function pdfLayoutLabelSheetPages(entries, startPos, fmt) {
-  const offset = Math.max(0, Math.min(fmt.perSheet - 1, (startPos || 1) - 1));
+// Only the very first page honors `skipSlots` (any already-used
+// squares on a partial sheet, picked from the visual grid) — every
+// page after that fills densely from slot 0, since a freshly loaded
+// sheet has nothing already on it.
+function pdfLayoutLabelSheetPages(entries, skipSlots, fmt) {
+  const skip = skipSlots instanceof Set ? skipSlots : new Set();
   const pages = [];
   let idx = 0;
-  let cellOffset = offset;
+  let firstPage = true;
   while (idx < entries.length) {
     const pageCells = [];
-    let slot = cellOffset;
+    let slot = 0;
     while (slot < fmt.perSheet && idx < entries.length) {
+      if (firstPage && skip.has(slot)) {
+        slot += 1;
+        continue;
+      }
       pageCells.push({ slot, entry: entries[idx] });
       slot += 1;
       idx += 1;
     }
     pages.push(pageCells);
-    cellOffset = 0;
+    firstPage = false;
   }
   return pages;
 }
@@ -1795,7 +1819,7 @@ function pdfLabelOpsToContentStream(ops) {
 // offsets via string length — valid because every character used
 // (PDF syntax, escaped text, and the raw JPEG "binary string" bytes
 // alike) is guaranteed to be a single byte.
-async function buildLabelSheetPdfBytes(entries, startPos, formatId) {
+async function buildLabelSheetPdfBytes(entries, skipSlots, formatId) {
   const fmt = LABEL_FORMATS[formatId] || LABEL_FORMATS.square2;
   const qrPayloads = Array.from(new Set(entries.filter((e) => e.type === "qr").map((e) => e.payload)));
   const rendered = await Promise.all(qrPayloads.map((p) => renderQrJpegBinary(p)));
@@ -1832,7 +1856,7 @@ async function buildLabelSheetPdfBytes(entries, startPos, formatId) {
   const images = [...qrImageDefs, ...staticImageDefs].map((im, i) => ({ ...im, objNum: 5 + i }));
   const qrImageRefs = new Map(images.filter((im) => im.kind === "qr").map((im) => [im.payload, im]));
 
-  const pages = pdfLayoutLabelSheetPages(entries, startPos, fmt);
+  const pages = pdfLayoutLabelSheetPages(entries, skipSlots, fmt);
   const firstPageObjNum = 5 + images.length;
   const pageObjNums = pages.map((_, i) => firstPageObjNum + i * 2);
   const contentObjNums = pages.map((_, i) => firstPageObjNum + i * 2 + 1);
@@ -2036,19 +2060,44 @@ export function QrCodesPage({ items, updateItem }) {
   // Code" buttons are untouched — those still print loose codes on
   // plain paper.
   const [labelQueue, setLabelQueue] = useState([]); // [{ qkey, type: 'qr'|'brand', payload?, label?, shape? }]
-  const [labelStartPos, setLabelStartPos] = useState("1");
+  // Which squares on the first sheet are already used (picked from the
+  // visual grid below) and so should be left blank — everything else
+  // on that first sheet, then every sheet after it, fills densely in
+  // order. Keyed by slot number (0-based, reading order).
+  const [usedSlots, setUsedSlots] = useState(() => new Set());
   const [buildingLabelSheet, setBuildingLabelSheet] = useState(false);
   const [buildingAlignmentTest, setBuildingAlignmentTest] = useState(false);
-  const [labelFormat, setLabelFormat] = useState("square2"); // square2 | round2 | round15
+  const [labelFormat, setLabelFormat] = useState("square2"); // square2 | avery22806 | round2 | round15 | rect4x5
 
-  // QR codes only ever print on the square 2x2 stock (a QR is itself
-  // square, so it's the one shape a round die-cut can't clip the
-  // corners off of) — so the moment any QR entry is queued, the round
-  // formats are off the table for this batch, however the toggle is
-  // set, since one "print" has to be one consistent sheet type.
+  // QR codes only ever print on 2x2 square stock (a QR is itself
+  // square, so that's the one shape a round die-cut can't clip the
+  // corners off of) — so the moment any QR entry is queued, a round or
+  // oversized format is off the table for this batch, however the
+  // toggle is set. Falls back to square2 only when the currently
+  // picked format isn't one of the QR-capable ones (today, square2 and
+  // avery22806 both qualify) — picking Avery 22806 and then queuing a
+  // QR code should keep Avery 22806, not silently switch stock.
   const hasQrQueued = labelQueue.some((e) => e.type === "qr");
-  const effectiveLabelFormatId = hasQrQueued ? "square2" : labelFormat;
+  const effectiveLabelFormatId = hasQrQueued && !LABEL_FORMATS[labelFormat]?.allowQr ? "square2" : labelFormat;
   const effectiveLabelFormat = LABEL_FORMATS[effectiveLabelFormatId];
+
+  // The grid of used/open squares is specific to one sheet's slot
+  // count and shape — switching stock (or losing QR-capable stock when
+  // a QR gets queued) makes any previous picks meaningless, so clear
+  // them rather than risk stale slot numbers landing on the wrong
+  // squares of a differently-shaped sheet.
+  useEffect(() => {
+    setUsedSlots(new Set());
+  }, [effectiveLabelFormatId]);
+
+  function toggleUsedSlot(slot) {
+    setUsedSlots((prev) => {
+      const next = new Set(prev);
+      if (next.has(slot)) next.delete(slot);
+      else next.add(slot);
+      return next;
+    });
+  }
 
   function addToLabelQueue(newEntries) {
     if (newEntries.length === 0) return;
@@ -2097,8 +2146,7 @@ export function QrCodesPage({ items, updateItem }) {
     if (labelQueue.length === 0 || buildingLabelSheet) return;
     setBuildingLabelSheet(true);
     try {
-      const startPos = Math.max(1, Math.min(effectiveLabelFormat.perSheet, parseInt(labelStartPos, 10) || 1));
-      const pdfBytes = await buildLabelSheetPdfBytes(labelQueue, startPos, effectiveLabelFormatId);
+      const pdfBytes = await buildLabelSheetPdfBytes(labelQueue, usedSlots, effectiveLabelFormatId);
       const fileName = `Label Sheet - ${labelQueue.length} labels.pdf`;
 
       if (typeof navigator.canShare === "function") {
@@ -2380,26 +2428,11 @@ export function QrCodesPage({ items, updateItem }) {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
             <span style={{ fontWeight: 700, fontSize: 13, color: "#2471a3" }}>
               {labelQueue.length} label{labelQueue.length > 1 ? "s" : ""} queued for label sheet printing
-              {labelQueue.length > effectiveLabelFormat.perSheet
-                ? ` (${Math.ceil(
-                    (labelQueue.length + (parseInt(labelStartPos, 10) || 1) - 1) / effectiveLabelFormat.perSheet
-                  )} sheets)`
+              {labelQueue.length + usedSlots.size > effectiveLabelFormat.perSheet
+                ? ` (${Math.ceil((labelQueue.length + usedSlots.size) / effectiveLabelFormat.perSheet)} sheets)`
                 : ""}
             </span>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#2471a3", fontWeight: 700 }}>
-                Start at label #
-                <input
-                  type="number"
-                  min="1"
-                  max={effectiveLabelFormat.perSheet}
-                  style={{ ...countInputStyle, width: 44 }}
-                  value={labelStartPos}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setLabelStartPos(e.target.value)}
-                />
-                <span style={{ fontWeight: 400 }}>of {effectiveLabelFormat.perSheet}</span>
-              </label>
               <button style={S.addItemBtn} disabled={buildingLabelSheet} onClick={handlePrintLabelSheet}>
                 {buildingLabelSheet ? "Building…" : "Print Label Sheet"}
               </button>
@@ -2446,6 +2479,33 @@ export function QrCodesPage({ items, updateItem }) {
             </p>
           )}
 
+          <div style={{ marginTop: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 11, color: "#2471a3", fontWeight: 700 }}>
+                Already used on this sheet (tap to mark):
+              </span>
+              {usedSlots.size > 0 && (
+                <button
+                  type="button"
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    color: "#2471a3",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                  }}
+                  onClick={() => setUsedSlots(new Set())}
+                >
+                  Clear marks ({usedSlots.size})
+                </button>
+              )}
+            </div>
+            <LabelSheetUsedGrid fmt={effectiveLabelFormat} usedSlots={usedSlots} onToggle={toggleUsedSlot} />
+          </div>
+
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
             {labelQueue.map((e) => (
               <span key={e.qkey} style={labelQueueChipStyle}>
@@ -2461,7 +2521,7 @@ export function QrCodesPage({ items, updateItem }) {
           <p style={{ fontSize: 11, color: "#6a8bab", marginTop: 8, marginBottom: 0 }}>
             Formatted for {effectiveLabelFormat.label} sheets ({effectiveLabelFormat.cols} across,{" "}
             {effectiveLabelFormat.rows} down) — like Premium Label Supply's adhesive sticker stock.
-            {effectiveLabelFormatId === "round15"
+            {effectiveLabelFormatId === "round15" || effectiveLabelFormatId === "avery22806"
               ? " This size's grid hasn't been checked against a real printed sheet yet — worth running one test page before buying a full box."
               : ""}{" "}
             "Print Label Sheet" opens your device's share sheet so you can print or save it. The first time you use a
@@ -3105,6 +3165,47 @@ const brandStickerRetroBandStyle = {
 };
 const brandStickerRetroStarStyle = { color: "#fff", fontSize: 11, lineHeight: 1 };
 const brandStickerRetroWordmarkStyle = { ...brandStickerWordmarkStyle, fontSize: 14 };
+
+// A small grid shaped like the physical label sheet (fmt.cols across,
+// reading order left-to-right/top-to-bottom, square or round cells to
+// match fmt.shape) so a sheet that's already missing a few labels can
+// have those squares tapped off before printing — "Print Label Sheet"
+// then skips every marked square on the first page and fills the rest
+// from the queue in order, same reading order as the grid itself.
+function LabelSheetUsedGrid({ fmt, usedSlots, onToggle }) {
+  const cellSize = fmt.perSheet > 20 ? 22 : 28;
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${fmt.cols}, ${cellSize}px)`,
+        gap: 4,
+        marginTop: 6,
+      }}
+    >
+      {Array.from({ length: fmt.perSheet }, (_, slot) => {
+        const used = usedSlots.has(slot);
+        return (
+          <button
+            key={slot}
+            type="button"
+            onClick={() => onToggle(slot)}
+            title={used ? `Square ${slot + 1} — marked already used, will be skipped` : `Square ${slot + 1} — open`}
+            style={{
+              width: cellSize,
+              height: cellSize,
+              borderRadius: fmt.shape === "circle" ? "50%" : 5,
+              border: `1.5px solid ${used ? "#c0392b" : "#8fb8d9"}`,
+              background: used ? "#f9d6d2" : "#eaf3fc",
+              cursor: "pointer",
+              padding: 0,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
 // On-screen mock dispatcher for the printable badge designs — mirrors
 // pdfBrandStickerOps's style switch, but in plain CSS.
