@@ -3461,4 +3461,3 @@ const labelQueueChipRemoveStyle = {
   cursor: "pointer",
   padding: 0,
 };
-
