@@ -3022,7 +3022,68 @@ const brandStickerOutlineDividerStyle = { ...brandStickerDividerStyle, backgroun
 // every outline-family design (Outline, Rings, Sweep, Seal).
 const brandStickerOutlineTaglineStyle = { ...brandStickerTaglineStyle, color: "#1a1a1a" };
 
-// Rings: a thin outer line plus a bolder inner ring with a gap between.
+// The edge-to-edge "CEPC-LUBBOCK" strip is identical for both the
+// Rings and Final previews and, like the real PDF, crosses the
+// ENTIRE badge width — not just whatever ring or white box sits
+// behind it — so it's one shared block: a white band with a black
+// bar top and bottom, and the blue wordmark centered over it.
+const brandStickerStripWrapStyle = {
+  position: "absolute",
+  left: 0,
+  right: 0,
+  top: "39%",
+  height: "22%",
+  background: "#fff",
+  zIndex: 2,
+};
+const brandStickerStripBarTopStyle = { position: "absolute", top: 0, left: 0, right: 0, height: "22%", background: "#111" };
+const brandStickerStripBarBottomStyle = {
+  position: "absolute",
+  bottom: 0,
+  left: 0,
+  right: 0,
+  height: "22%",
+  background: "#111",
+};
+const brandStickerStripWordmarkStyle = {
+  position: "absolute",
+  inset: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: 15,
+  fontWeight: 800,
+  color: BRAND_BLUE,
+  letterSpacing: 0.2,
+};
+
+// Italic serif, matching the printed PDF's embedded Gelasio Italic
+// "please return to" (the wordmark and bottom caption stay plain
+// bold sans, on-screen and in the PDF alike).
+const brandStickerTaglineTextStyle = {
+  fontSize: 8.5,
+  fontWeight: 500,
+  color: "#1a1a1a",
+  textAlign: "center",
+  letterSpacing: 0.5,
+  fontStyle: "italic",
+  fontFamily: "Georgia, 'Times New Roman', serif",
+  zIndex: 1,
+};
+const brandStickerBottomCaptionStyle = {
+  fontSize: 5.5,
+  fontWeight: 800,
+  color: "#111",
+  textAlign: "center",
+  textTransform: "uppercase",
+  letterSpacing: 0,
+  zIndex: 1,
+};
+
+// Rings: a thin outer line plus a bolder inner ring with a real gap
+// between them — "Please Return To" and "Convention Equipment" ride
+// in that gap (top and bottom), same as the real SVG artwork, rather
+// than being tucked inside the inner ring.
 const brandStickerPreviewRingsStyle = {
   position: "relative",
   width: 150,
@@ -3030,106 +3091,73 @@ const brandStickerPreviewRingsStyle = {
   background: "#fff",
   boxShadow: "0 1px 6px rgba(0,0,0,0.12)",
   border: `1.5px solid ${BRAND_BLUE}`,
+  overflow: "hidden",
   flexShrink: 0,
 };
 const brandStickerPreviewRingsCircleStyle = { ...brandStickerPreviewRingsStyle, borderRadius: "50%" };
 const brandStickerPreviewRingsSquareStyle = { ...brandStickerPreviewRingsStyle, borderRadius: 12 };
-// A much wider gap than the original (12px) so "Please Return To"
-// has real room to sit between the two rings rather than tucked
-// inside the inner one.
-const brandStickerRingsInnerStyle = {
+const brandStickerRingsInnerRingStyle = {
   position: "absolute",
-  inset: 28,
+  inset: "15%",
   border: `3px solid ${BRAND_BLUE}`,
   borderRadius: "inherit",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 3,
 };
-// "Please Return To" rides in the gap band between the outer edge
-// and the inner ring — on the real PDF this curves along the same
-// circular path as the rings; the on-screen mock approximates it as
-// centered flat text in that same band (slight letter-spacing bump
-// stands in for the curve).
 const brandStickerRingsTaglineWrapStyle = {
   position: "absolute",
-  top: 12,
-  left: 6,
-  right: 6,
+  top: "7%",
+  left: "4%",
+  right: "4%",
   textAlign: "center",
+  zIndex: 1,
 };
-// Italic serif, matching the printed PDF's Times-Italic "please
-// return to" (the wordmark and bottom caption stay plain bold sans,
-// on-screen and in the PDF alike).
-const brandStickerRingsTaglineStyle = {
-  ...brandStickerOutlineTaglineStyle,
-  letterSpacing: 1.6,
-  fontStyle: "italic",
-  fontFamily: "Georgia, 'Times New Roman', serif",
-  fontWeight: 500,
-  textTransform: "none",
-};
-// Black divider bar above/below the wordmark, and the bottom
-// "Convention Equipment" caption inside the inner ring — shared by
-// both the Rings and Final preview mocks, matching the PDF's shared
-// center layout.
-const brandStickerCenterBarStyle = { width: 44, height: 3, background: "#111", zIndex: 1 };
-const brandStickerBottomCaptionStyle = {
-  fontSize: 8,
-  fontWeight: 800,
-  color: "#111",
+const brandStickerRingsCaptionWrapStyle = {
+  position: "absolute",
+  bottom: "7%",
+  left: 0,
+  right: 0,
   textAlign: "center",
-  textTransform: "uppercase",
-  letterSpacing: 0.8,
   zIndex: 1,
 };
 
-// Final: the same shared center layout as Rings, but framed by a
-// thick solid-blue band (not thin rings) with a bolder black stroke
-// where the band meets the white center, and the "Please Return To"
-// tagline riding on the band itself rather than in a thin gap.
+// Final: a solid blue fill edge-to-edge with a black outer stroke, an
+// inset white center (also black-stroked) that "Please Return To" and
+// "Convention Equipment" sit inside near its top/bottom — matching
+// final_round.svg/final_square.svg, not the old single-box stacked
+// layout.
 const brandStickerPreviewFinalStyle = {
   position: "relative",
   width: 150,
   aspectRatio: "1",
   background: BRAND_BLUE,
   boxShadow: "0 6px 16px rgba(0,114,206,0.4)",
+  border: "2px solid #111",
+  overflow: "hidden",
   flexShrink: 0,
 };
 const brandStickerPreviewFinalCircleStyle = { ...brandStickerPreviewFinalStyle, borderRadius: "50%" };
 const brandStickerPreviewFinalSquareStyle = { ...brandStickerPreviewFinalStyle, borderRadius: 12 };
 const brandStickerFinalInnerStyle = {
   position: "absolute",
-  inset: 22,
+  inset: "12%",
   background: "#fff",
   border: "2.5px solid #111",
   borderRadius: "inherit",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 4,
 };
 const brandStickerFinalTaglineWrapStyle = {
   position: "absolute",
-  top: 10,
-  left: 8,
-  right: 8,
+  top: "21%",
+  left: "9%",
+  right: "9%",
   textAlign: "center",
+  zIndex: 1,
 };
-const brandStickerFinalTaglineStyle = {
-  ...brandStickerTaglineStyle,
-  letterSpacing: 1.4,
-  fontStyle: "italic",
-  fontFamily: "Georgia, 'Times New Roman', serif",
-  fontWeight: 500,
-  textTransform: "none",
-  color: "#1a1a1a",
-  background: "#fff",
-  padding: "2px 6px",
-  borderRadius: 2,
+const brandStickerFinalCaptionWrapStyle = {
+  position: "absolute",
+  bottom: "15%",
+  left: "9%",
+  right: "9%",
+  textAlign: "center",
+  zIndex: 1,
 };
 
 // Sweep/Arc: a thin ring, heavier along the bottom — approximated
@@ -3301,13 +3329,16 @@ function BrandStickerPreview({ shape, style }) {
       shape === "circle" ? brandStickerPreviewFinalCircleStyle : brandStickerPreviewFinalSquareStyle;
     return (
       <div style={containerStyle}>
+        <div style={brandStickerFinalInnerStyle} />
         <div style={brandStickerFinalTaglineWrapStyle}>
-          <div style={brandStickerFinalTaglineStyle}>Please Return To</div>
+          <div style={brandStickerTaglineTextStyle}>Please Return To</div>
         </div>
-        <div style={brandStickerFinalInnerStyle}>
-          <div style={brandStickerCenterBarStyle} />
-          <div style={brandStickerOutlineWordmarkStyle}>CEPC-LUBBOCK</div>
-          <div style={brandStickerCenterBarStyle} />
+        <div style={brandStickerStripWrapStyle}>
+          <div style={brandStickerStripBarTopStyle} />
+          <div style={brandStickerStripBarBottomStyle} />
+          <div style={brandStickerStripWordmarkStyle}>CEPC-LUBBOCK</div>
+        </div>
+        <div style={brandStickerFinalCaptionWrapStyle}>
           <div style={brandStickerBottomCaptionStyle}>Convention Equipment</div>
         </div>
       </div>
@@ -3343,13 +3374,16 @@ function BrandStickerPreview({ shape, style }) {
       shape === "circle" ? brandStickerPreviewRingsCircleStyle : brandStickerPreviewRingsSquareStyle;
     return (
       <div style={containerStyle}>
+        <div style={brandStickerRingsInnerRingStyle} />
         <div style={brandStickerRingsTaglineWrapStyle}>
-          <div style={brandStickerRingsTaglineStyle}>Please Return To</div>
+          <div style={brandStickerTaglineTextStyle}>Please Return To</div>
         </div>
-        <div style={brandStickerRingsInnerStyle}>
-          <div style={brandStickerCenterBarStyle} />
-          <div style={brandStickerOutlineWordmarkStyle}>CEPC-LUBBOCK</div>
-          <div style={brandStickerCenterBarStyle} />
+        <div style={brandStickerStripWrapStyle}>
+          <div style={brandStickerStripBarTopStyle} />
+          <div style={brandStickerStripBarBottomStyle} />
+          <div style={brandStickerStripWordmarkStyle}>CEPC-LUBBOCK</div>
+        </div>
+        <div style={brandStickerRingsCaptionWrapStyle}>
           <div style={brandStickerBottomCaptionStyle}>Convention Equipment</div>
         </div>
       </div>
@@ -3461,3 +3495,4 @@ const labelQueueChipRemoveStyle = {
   cursor: "pointer",
   padding: 0,
 };
+
