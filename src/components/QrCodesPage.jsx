@@ -203,6 +203,21 @@ function pdfCharRelativeWidth(ch) {
   return 1;
 }
 
+// Real per-character width (as a fraction of the font's own em size,
+// i.e. matching the /Widths entries the PDF itself declares) for the
+// two embedded fonts (F4 = Anton, F5 = Gelasio Italic) — used in place
+// of labelPdfTextWidth's flat 0.56/0.66 guess wherever the real glyph
+// metrics are known, since we have them for these two fonts. Falls
+// back to 0.5 em for any character the subset doesn't include (there
+// shouldn't be any in practice — the subsets cover A-Z, space, hyphen,
+// and digits, which is everything these stickers ever draw).
+function pdfEmbeddedFontCharWidth(font, ch) {
+  const table = font === "F4" ? ANTON_WIDTHS : GELASIO_ITALIC_WIDTHS;
+  const idx = ch.charCodeAt(0) - 32;
+  const w = idx >= 0 && idx < table.length ? table[idx] : 0;
+  return (w || 500) / 1000;
+}
+
 function labelPdfTextWidth(text, size, bold) {
   // Bold uppercase text (the sticker/label font) runs noticeably wider
   // than the 0.56 average used for regular text, so it gets its own,
@@ -423,6 +438,52 @@ function pdfArcStrokeOps(cx, cy, r, startDeg, endDeg, color, lineWidth, segments
   return { type: "strokepath", color, lineWidth, d: `${pdfArcPathD(cx, cy, r, startDeg, endDeg, segments)} S` };
 }
 
+// The shape of a horizontal rectangular band (from pdfY=yTop down to
+// pdfY=yBottom) intersected with a circle of radius r centered at
+// (cx,cy) — i.e. what's left of a full-bleed horizontal rectangle
+// once it's clipped to a round die cut. Both sticker styles' edge-to-
+// edge "CEPC-LUBBOCK" strip (and its two divider bars) are drawn with
+// this on a circle-shaped label, so the strip's ends follow the
+// sticker's own curve instead of square corners poking out past it.
+// The top and bottom edges stay straight chords; the left and right
+// edges follow the circle's own arc between those chords.
+function pdfCircleClippedBandPathD(cx, cy, r, yTop, yBottom, segments) {
+  const hw = (y) => Math.sqrt(Math.max(0, r * r - (y - cy) * (y - cy)));
+  const hwTop = hw(yTop);
+  const hwBottom = hw(yBottom);
+  const angAt = (x, y) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+  const topLeft = { x: cx - hwTop, y: yTop };
+  const topRight = { x: cx + hwTop, y: yTop };
+  const bottomLeft = { x: cx - hwBottom, y: yBottom };
+  const bottomRight = { x: cx + hwBottom, y: yBottom };
+  const rightArc = pdfArcPathD(cx, cy, r, angAt(topRight.x, topRight.y), angAt(bottomRight.x, bottomRight.y), segments).replace(
+    /^(\S+ \S+) m/,
+    "$1 l"
+  );
+  // The left side's start/end angles (from atan2) sit just past +-180
+  // deg, straddling the wraparound point — interpolating from one
+  // straight to the other the naive way sweeps the LONG way around
+  // (through the bottom, right, and top, ~335deg) instead of the short
+  // hop through the left pole (~25deg) that mirrors the right arc
+  // above. That's not just a cosmetic miss: the resulting self-
+  // intersecting, nearly-doubled-up circle outline is what caused the
+  // outer ring's stroke (drawn later, from the exact same circle) to
+  // silently blank out this fill in both tested PDF renderers. Un-
+  // wrapping the end angle by +-360 so the two angles are within
+  // 180deg of each other forces pdfArcPathD's linear interpolation to
+  // take that same short way.
+  let leftStartDeg = angAt(bottomLeft.x, bottomLeft.y);
+  let leftEndDeg = angAt(topLeft.x, topLeft.y);
+  if (leftEndDeg - leftStartDeg > 180) leftEndDeg -= 360;
+  else if (leftEndDeg - leftStartDeg < -180) leftEndDeg += 360;
+  const leftArc = pdfArcPathD(cx, cy, r, leftStartDeg, leftEndDeg, segments).replace(/^(\S+ \S+) m/, "$1 l");
+  return (
+    `${topLeft.x.toFixed(2)} ${topLeft.y.toFixed(2)} m ` +
+    `${topRight.x.toFixed(2)} ${topRight.y.toFixed(2)} l ${rightArc} ` +
+    `${bottomLeft.x.toFixed(2)} ${bottomLeft.y.toFixed(2)} l ${leftArc} h`
+  );
+}
+
 // A simple 5-point star path (outer/inner radius alternating points),
 // rotationDeg=90 puts the first point straight up. Used for the small
 // star accents flanking the retro badge's wordmark band.
@@ -463,6 +524,47 @@ function pdfCircleCapFillOps(cx, cy, r, h, isUpper, color, segments) {
   return { type: "path", color, d: pdfCircleCapPathD(cx, cy, r, h, isUpper, segments) };
 }
 
+// ---- Embedded fonts: Anton (wordmark/caption) and Gelasio Italic
+// weight 550 ("please return to" tagline), subsetted to just the
+// glyphs these stickers use (A-Z, space, hyphen, 0-9). Ported from
+// the user-supplied reference fonts (fonts/Anton-Regular.ttf,
+// fonts/Gelasio-Italic[wght].ttf) because a literal port of the SVG's
+// Anton font-size numbers onto a standard PDF font (Helvetica-Bold)
+// overflowed badly -- Anton's glyphs run roughly 40-60% narrower per
+// character than Helvetica-Bold's at the same nominal size, since
+// it's a condensed display face. Embedding the real fonts (rather
+// than fudging the font size against a wrong-shaped substitute) is
+// the only way to both fit the text and match the reference look.
+const ANTON_FONT_B64 =
+  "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";
+const GELASIO_ITALIC_FONT_B64 =
+  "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";
+// Widths (1/1000 em), index 0 = char code 32 (space) through index 58 = char code 90 ('Z').
+const ANTON_WIDTHS = [234, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 311, 0, 0, 494, 331, 494, 494, 494, 494, 494, 494, 494, 494, 0, 0, 0, 0, 0, 0, 0, 485, 479, 474, 493, 412, 399, 485, 499, 227, 466, 472, 397, 746, 498, 486, 472, 494, 477, 461, 396, 474, 469, 712, 484, 446, 410];
+const GELASIO_ITALIC_WIDTHS = [247, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 376, 0, 0, 652, 456, 588, 584, 602, 560, 602, 527, 631, 602, 0, 0, 0, 0, 0, 0, 0, 709, 700, 674, 787, 683, 631, 761, 858, 417, 552, 749, 640, 974, 795, 770, 652, 770, 744, 602, 647, 791, 709, 1042, 751, 667, 640];
+const ANTON_FONT_METRICS = {"flags": 32, "bbox": [-303, -326, 1459, 1403], "italicAngle": 0, "ascent": 1176, "descent": -329, "capHeight": 859};
+const GELASIO_ITALIC_FONT_METRICS = {"flags": 96, "bbox": [-233, -316, 1446, 1178], "italicAngle": -8, "ascent": 928, "descent": -342, "capHeight": 693};
+
+// Builds the three PDF objects a simple embedded TrueType font needs
+// (a FontFile2 stream holding the raw sfnt binary, a FontDescriptor
+// carrying its metrics, and the Font dict itself with a /Widths array
+// for codes 32-90) and returns them as an array of object-number ->
+// object-text entries, same shape buildLabelSheetPdfBytes already
+// assembles its other objects from.
+function pdfEmbeddedTrueTypeFontObjects(fontFileObjNum, descriptorObjNum, fontObjNum, baseFontName, binaryB64, widths, metrics) {
+  const binary = atob(binaryB64);
+  const fontFileObj =
+    `${fontFileObjNum} 0 obj\n<< /Length ${binary.length} /Length1 ${binary.length} >>\nstream\n${binary}\nendstream\nendobj\n`;
+  const descriptorObj =
+    `${descriptorObjNum} 0 obj\n<< /Type /FontDescriptor /FontName /${baseFontName} /Flags ${metrics.flags} ` +
+    `/FontBBox [${metrics.bbox.join(" ")}] /ItalicAngle ${metrics.italicAngle} /Ascent ${metrics.ascent} ` +
+    `/Descent ${metrics.descent} /CapHeight ${metrics.capHeight} /StemV 80 /FontFile2 ${fontFileObjNum} 0 R >>\nendobj\n`;
+  const fontObj =
+    `${fontObjNum} 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /${baseFontName} /FirstChar 32 /LastChar 90 ` +
+    `/Widths [${widths.join(" ")}] /FontDescriptor ${descriptorObjNum} 0 R /Encoding /WinAnsiEncoding >>\nendobj\n`;
+  return [fontFileObj, descriptorObj, fontObj];
+}
+
 // ---- Branding sticker designs (fixed — no free-text customization) -
 // Four consistent designs to choose from — not a different ad-hoc
 // message per sticker, which is what the old free-text generator
@@ -478,157 +580,125 @@ function brandDieShape(fmt, entryShape) {
   return fmt.shape === "circle" ? "circle" : entryShape || "square";
 }
 
-// The approved "Final" badge design — a thick solid brand-blue band
-// between the die's outer edge and an inset white center, a thin
-// black stroke right at the band's inner edge, "PLEASE RETURN TO"
-// sitting within the band itself (curved for circle, boxed in a white
-// cutout for square), and the wordmark + divider bars + bottom
-// "CONVENTION EQUIPMENT" caption inside the white center — the same
-// center layout the Rings style uses, so the two stay visually in
-// sync. Drawn entirely with vector PDF ops, like every other style
-// (no embedded raster image).
+// The approved "Final" badge — ported directly from the user-supplied
+// final_round.svg/final_square.svg reference artwork (200x200 design
+// space, scaled to this cell's actual size): a solid brand-blue fill
+// with a black-stroked outer edge, an inset white disc/square (also
+// black-stroked) which "PLEASE RETURN TO" and "CONVENTION EQUIPMENT"
+// sit inside near its top/bottom, and an edge-to-edge horizontal
+// strip — two black bars sandwiching the blue "CEPC-LUBBOCK" wordmark
+// — that spans the *entire* die, cutting straight across the blue
+// fill on both sides, not just the white center. All positions/sizes
+// below are the exact SVG numbers times `scale` (cell size / 200).
 function pdfBrandStickerOpsFinal(box, fmt, dieShape) {
   const ops = [];
-  const cellW = fmt.cellW;
-  const cellH = fmt.cellH;
-  const minDim = Math.min(cellW, cellH);
-  const edgePad = Math.max(2, minDim * 0.012);
-  const bandWidth = minDim * 0.16;
-  const innerStrokeWidth = Math.max(1.2, minDim * 0.012);
-  const barThickness = Math.max(1.5, minDim * 0.022);
+  const scale = Math.min(fmt.cellW, fmt.cellH) / 200;
+
+  // The edge-to-edge strip (white background + two black bars + blue
+  // wordmark) is identical for both die shapes, except a circle die
+  // clips it to the sticker's own round outline.
+  const stripTop = box.cy + (100 - 78) * scale;
+  const stripBottom = box.cy - (122 - 100) * scale;
+  const barTopY0 = box.cy + (100 - 83.5) * scale;
+  const barBottomY1 = box.cy - (116.5 - 100) * scale;
+
+  function pushEdgeToEdgeStrip(clipRadius) {
+    if (clipRadius != null) {
+      ops.push({ type: "path", color: [1, 1, 1], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, stripTop, stripBottom)} f` });
+      ops.push({ type: "path", color: [0, 0, 0], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, stripTop, barTopY0)} f` });
+      ops.push({ type: "path", color: [0, 0, 0], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, barBottomY1, stripBottom)} f` });
+    } else {
+      ops.push(pdfRectFillOps(box.x0, stripBottom, fmt.cellW, stripTop - stripBottom, [1, 1, 1]));
+      ops.push(pdfRectFillOps(box.x0, barTopY0, fmt.cellW, stripTop - barTopY0, [0, 0, 0]));
+      ops.push(pdfRectFillOps(box.x0, stripBottom, fmt.cellW, barBottomY1 - stripBottom, [0, 0, 0]));
+    }
+  }
 
   if (dieShape === "circle") {
-    const outerRadius = minDim / 2 - edgePad;
-    const innerRadius = outerRadius - bandWidth;
+    const outerRadius = 100 * scale;
+    const outerStrokeWidth = 2.6 * scale;
+    const innerRadius = 74 * scale;
+    const innerStrokeWidth = 3.2 * scale;
     ops.push(pdfCircleFillOps(box.cx, box.cy, outerRadius, PDF_BRAND_COLOR_RGB));
     ops.push(pdfCircleFillOps(box.cx, box.cy, innerRadius, [1, 1, 1]));
+    pushEdgeToEdgeStrip(outerRadius);
+    ops.push(pdfCircleStrokeOps(box.cx, box.cy, outerRadius, [0, 0, 0], outerStrokeWidth));
     ops.push(pdfCircleStrokeOps(box.cx, box.cy, innerRadius, [0, 0, 0], innerStrokeWidth));
 
-    const bandMidRadius = (outerRadius + innerRadius) / 2;
-    const bandThickness = outerRadius - innerRadius;
-    const taglineFitSize = labelPdfFitCurvedFontSize(BRAND_RETURN_TAGLINE, bandMidRadius, 150, false, BRAND_TAGLINE_LS);
-    const taglineSize = Math.max(4, Math.min(taglineFitSize, bandThickness * 0.62));
+    ops.push({
+      type: "text",
+      x: box.cx,
+      y: box.cy + (100 - 113.2) * scale,
+      text: BRAND_WORDMARK_TEXT,
+      font: "F4",
+      size: 30 * scale,
+      blue: true,
+      center: true,
+    });
     ops.push({
       type: "curvedtext",
       cx: box.cx,
       cy: box.cy,
-      radius: bandMidRadius,
+      radius: 61 * scale,
       text: BRAND_RETURN_TAGLINE,
-      font: "F1",
-      size: taglineSize,
-      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
-      white: true,
+      font: "F5",
+      size: 11 * scale,
+      letterSpacing: 1.2 * scale,
       side: "top",
     });
-
-    const metrics = brandOutlineTextMetrics(box, fmt, dieShape, edgePad + bandWidth);
-    const barGap = metrics.wordmarkSize * 0.22;
-    const barAboveY = box.cy + metrics.wordmarkSize * 0.42 + barGap;
-    const barBelowY = box.cy - metrics.wordmarkSize * 0.58 - barGap;
-    const contentRadius = innerRadius;
-    for (const barY of [barAboveY, barBelowY]) {
-      const dy = barY - box.cy;
-      const halfW = Math.sqrt(Math.max(0, contentRadius * contentRadius - dy * dy)) * 0.9;
-      ops.push(pdfRectFillOps(box.cx - halfW, barY - barThickness / 2, halfW * 2, barThickness, [0, 0, 0]));
-    }
-    const captionRadius = contentRadius * 0.72;
-    const captionFitSize = labelPdfFitCurvedFontSize(BRAND_TAGLINE_TEXT, captionRadius, 150, true, BRAND_TAGLINE_LS);
-    const captionSize = Math.max(4, Math.min(captionFitSize, metrics.wordmarkSize * 0.5));
     ops.push({
       type: "curvedtext",
       cx: box.cx,
       cy: box.cy,
-      radius: captionRadius,
+      radius: 67 * scale,
       text: BRAND_TAGLINE_TEXT,
-      font: "F2",
-      size: captionSize,
-      letterSpacing: captionSize * BRAND_TAGLINE_LS,
+      font: "F4",
+      size: 10.5 * scale,
+      letterSpacing: 1.1 * scale,
       side: "bottom",
     });
-    ops.push({
-      type: "text",
-      x: box.cx,
-      y: box.cy - metrics.wordmarkSize * 0.35,
-      text: BRAND_WORDMARK_TEXT,
-      font: "F2",
-      size: metrics.wordmarkSize,
-      blue: true,
-      center: true,
-      letterSpacing: metrics.wordmarkSize * BRAND_WORDMARK_LS,
-    });
   } else {
-    const outerX = box.x0 + edgePad;
-    const outerY = box.y0 + edgePad;
-    const outerW = cellW - edgePad * 2;
-    const outerH = cellH - edgePad * 2;
-    const innerX = outerX + bandWidth;
-    const innerY = outerY + bandWidth;
-    const innerW = outerW - bandWidth * 2;
-    const innerH = outerH - bandWidth * 2;
-    ops.push(pdfRectFillOps(outerX, outerY, outerW, outerH, PDF_BRAND_COLOR_RGB));
-    ops.push(pdfRectFillOps(innerX, innerY, innerW, innerH, [1, 1, 1]));
-    ops.push({ type: "strokerect", x: innerX, y: innerY, w: innerW, h: innerH, color: [0, 0, 0], lineWidth: innerStrokeWidth });
+    const outerX = box.x0 + 1 * scale;
+    const outerY = box.y0 + 1 * scale;
+    const outerSide = 198 * scale;
+    const innerX = box.x0 + 24 * scale;
+    const innerY = box.y0 + 24 * scale;
+    const innerSide = 152 * scale;
+    ops.push(pdfRectFillOps(box.x0, box.y0, fmt.cellW, fmt.cellH, PDF_BRAND_COLOR_RGB));
+    ops.push(pdfRectFillOps(innerX, innerY, innerSide, innerSide, [1, 1, 1]));
+    pushEdgeToEdgeStrip(null);
+    ops.push({ type: "strokerect", x: outerX, y: outerY, w: outerSide, h: outerSide, color: [0, 0, 0], lineWidth: 1.6 * scale });
+    ops.push({ type: "strokerect", x: innerX, y: innerY, w: innerSide, h: innerSide, color: [0, 0, 0], lineWidth: 2 * scale });
 
-    // A white cutout box in the top band for "PLEASE RETURN TO",
-    // matching the reference artwork's boxed tagline at the top of
-    // the frame rather than text printed directly on the blue band.
-    const taglineBoxW = innerW * 0.86;
-    const taglineBoxH = bandWidth * 0.78;
-    const taglineBoxX = box.cx - taglineBoxW / 2;
-    const taglineBoxY = outerY + outerH - bandWidth + (bandWidth - taglineBoxH) / 2;
-    ops.push(pdfRectFillOps(taglineBoxX, taglineBoxY, taglineBoxW, taglineBoxH, [1, 1, 1]));
-    ops.push({
-      type: "strokerect",
-      x: taglineBoxX,
-      y: taglineBoxY,
-      w: taglineBoxW,
-      h: taglineBoxH,
-      color: [0, 0, 0],
-      lineWidth: Math.max(0.8, minDim * 0.006),
-    });
-    const taglineFitSize = labelPdfFitFontSize(BRAND_RETURN_TAGLINE, taglineBoxW * 0.88, false, BRAND_TAGLINE_LS);
-    const taglineSize = Math.max(4, Math.min(taglineFitSize, taglineBoxH * 0.56));
     ops.push({
       type: "text",
       x: box.cx,
-      y: taglineBoxY + taglineBoxH / 2 - taglineSize * 0.32,
-      text: BRAND_RETURN_TAGLINE,
-      font: "F1",
-      size: taglineSize,
-      center: true,
-      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
-    });
-
-    const metrics = brandOutlineTextMetrics(box, fmt, dieShape, edgePad + bandWidth);
-    const barGap = metrics.wordmarkSize * 0.22;
-    const barAboveY = box.cy + metrics.wordmarkSize * 0.42 + barGap;
-    const barBelowY = box.cy - metrics.wordmarkSize * 0.58 - barGap;
-    const barHalfWidth = (innerW / 2) * 0.86;
-    for (const barY of [barAboveY, barBelowY]) {
-      ops.push(pdfRectFillOps(box.cx - barHalfWidth, barY - barThickness / 2, barHalfWidth * 2, barThickness, [0, 0, 0]));
-    }
-    const captionFitSize = labelPdfFitFontSize(BRAND_TAGLINE_TEXT, innerW * 0.82, true, BRAND_TAGLINE_LS);
-    const captionSize = Math.max(4, Math.min(captionFitSize, metrics.wordmarkSize * 0.5));
-    ops.push({
-      type: "text",
-      x: box.cx,
-      y: innerY + captionSize * 0.5,
-      text: BRAND_TAGLINE_TEXT,
-      font: "F2",
-      size: captionSize,
-      center: true,
-      letterSpacing: captionSize * BRAND_TAGLINE_LS,
-    });
-    ops.push({
-      type: "text",
-      x: box.cx,
-      y: box.cy - metrics.wordmarkSize * 0.35,
+      y: box.cy + (100 - 113.2) * scale,
       text: BRAND_WORDMARK_TEXT,
-      font: "F2",
-      size: metrics.wordmarkSize,
+      font: "F4",
+      size: 30 * scale,
       blue: true,
       center: true,
-      letterSpacing: metrics.wordmarkSize * BRAND_WORDMARK_LS,
+    });
+    ops.push({
+      type: "text",
+      x: box.cx,
+      y: box.cy + (100 - 56) * scale,
+      text: BRAND_RETURN_TAGLINE,
+      font: "F5",
+      size: 10.5 * scale,
+      center: true,
+      letterSpacing: 1.2 * scale,
+    });
+    ops.push({
+      type: "text",
+      x: box.cx,
+      y: box.cy + (100 - 153) * scale,
+      text: BRAND_TAGLINE_TEXT,
+      font: "F4",
+      size: 12 * scale,
+      center: true,
+      letterSpacing: 1.1 * scale,
     });
   }
   return ops;
@@ -867,159 +937,109 @@ function pdfBrandStickerOpsOutline(box, fmt, dieShape) {
   return ops;
 }
 
-// Low-ink design 1b: two concentric rings (a thin outer line and a
-// bolder inner one, with a visible gap between) instead of one — the
-// layered rings read as more "designed" / dimensional than a single
-// flat outline, while still only inking two thin strokes.
+// The approved "Rings" badge — ported directly from the user-supplied
+// rings_round.svg/rings_square.svg reference artwork (same 200x200
+// design space and `scale` convention as pdfBrandStickerOpsFinal
+// above): a thin outer ring and a bolder inner ring (stroked only, no
+// fill), "PLEASE RETURN TO" and "CONVENTION EQUIPMENT" riding in the
+// gap between them (curved on the circle die, flat above/below the
+// inner square on the square die), and the same edge-to-edge
+// "CEPC-LUBBOCK" strip as the Final style, clipped to the OUTER ring
+// only (not the inner one) so it crosses straight through it.
 function pdfBrandStickerOpsOutlineRings(box, fmt, dieShape) {
   const ops = [];
-  const cellW = fmt.cellW;
-  const cellH = fmt.cellH;
-  const minDim = Math.min(cellW, cellH);
-  const outerPad = Math.max(3, Math.round(minDim * 0.035));
-  const outerWidth = Math.max(0.8, minDim * 0.008);
-  // A much wider gap than the original hairline pairing — wide enough
-  // to set the "Please Return To" caption riding in the band between
-  // the two rings, instead of tucking it inside the inner ring.
-  const gap = Math.max(8, minDim * 0.1);
-  const innerPad = outerPad + gap;
-  const innerWidth = Math.max(1.4, minDim * 0.02);
+  const scale = Math.min(fmt.cellW, fmt.cellH) / 200;
+
+  const stripTop = box.cy + (100 - 78) * scale;
+  const stripBottom = box.cy - (122 - 100) * scale;
+  const barTopY0 = box.cy + (100 - 83.5) * scale;
+  const barBottomY1 = box.cy - (116.5 - 100) * scale;
+
+  function pushEdgeToEdgeStrip(clipRadius) {
+    if (clipRadius != null) {
+      ops.push({ type: "path", color: [1, 1, 1], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, stripTop, stripBottom)} f` });
+      ops.push({ type: "path", color: [0, 0, 0], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, stripTop, barTopY0)} f` });
+      ops.push({ type: "path", color: [0, 0, 0], d: `${pdfCircleClippedBandPathD(box.cx, box.cy, clipRadius, barBottomY1, stripBottom)} f` });
+    } else {
+      ops.push(pdfRectFillOps(box.x0, stripBottom, fmt.cellW, stripTop - stripBottom, [1, 1, 1]));
+      ops.push(pdfRectFillOps(box.x0, barTopY0, fmt.cellW, stripTop - barTopY0, [0, 0, 0]));
+      ops.push(pdfRectFillOps(box.x0, stripBottom, fmt.cellW, barBottomY1 - stripBottom, [0, 0, 0]));
+    }
+  }
 
   if (dieShape === "circle") {
-    const outerRadius = minDim / 2 - outerPad;
-    const innerRadius = minDim / 2 - innerPad;
+    const outerRadius = 98 * scale;
+    const outerWidth = 1.5 * scale;
+    const innerRadius = 69 * scale;
+    const innerWidth = 4 * scale;
+    pushEdgeToEdgeStrip(outerRadius);
     ops.push(pdfCircleStrokeOps(box.cx, box.cy, outerRadius, PDF_BRAND_COLOR_RGB, outerWidth));
     ops.push(pdfCircleStrokeOps(box.cx, box.cy, innerRadius, PDF_BRAND_COLOR_RGB, innerWidth));
 
-    // "Please Return To" curves along the midline of the gap, walking
-    // the same circular path as the rings themselves rather than
-    // sitting as flat text — sized to fit both the arc budget (a
-    // little under the top half of the ring) and the physical gap
-    // between the two strokes, whichever is tighter.
-    const midRadius = (outerRadius + innerRadius) / 2;
-    const gapThickness = outerRadius - outerWidth / 2 - (innerRadius + innerWidth / 2);
-    const arcFitSize = labelPdfFitCurvedFontSize(BRAND_RETURN_TAGLINE, midRadius, 160, false, BRAND_TAGLINE_LS);
-    const taglineSize = Math.max(4, Math.min(arcFitSize, gapThickness * 0.82));
     ops.push({
       type: "curvedtext",
       cx: box.cx,
       cy: box.cy,
-      radius: midRadius,
+      radius: 79 * scale,
       text: BRAND_RETURN_TAGLINE,
-      font: "F1",
-      size: taglineSize,
-      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
-      blue: true,
+      font: "F5",
+      size: 13.5 * scale,
+      letterSpacing: 1.6 * scale,
       side: "top",
     });
-  } else {
-    ops.push({
-      type: "strokerect",
-      x: box.x0 + outerPad,
-      y: box.y0 + outerPad,
-      w: cellW - outerPad * 2,
-      h: cellH - outerPad * 2,
-      color: PDF_BRAND_COLOR_RGB,
-      lineWidth: outerWidth,
-    });
-    ops.push({
-      type: "strokerect",
-      x: box.x0 + innerPad,
-      y: box.y0 + innerPad,
-      w: cellW - innerPad * 2,
-      h: cellH - innerPad * 2,
-      color: PDF_BRAND_COLOR_RGB,
-      lineWidth: innerWidth,
-    });
-
-    // No circular path to follow on a square/rect format — instead
-    // the caption sits flat, centered in the same gap band between
-    // the two rings along the top edge.
-    const gapMidY = box.y0 + cellH - outerPad - gap / 2;
-    const taglineSize = Math.max(4, Math.min(gap * 0.6, cellW * 0.05));
-    ops.push({
-      type: "text",
-      x: box.cx,
-      y: gapMidY - taglineSize * 0.32,
-      text: BRAND_RETURN_TAGLINE,
-      font: "F1",
-      size: taglineSize,
-      blue: true,
-      center: true,
-      letterSpacing: taglineSize * BRAND_TAGLINE_LS,
-    });
-  }
-
-  // Wordmark stays centered in the middle of the sticker, framed above
-  // and below by a solid black divider bar — then a "CONVENTION
-  // EQUIPMENT" caption sits inside the inner ring below that, curved
-  // (circle) or flat (square), matching the user-approved reference
-  // design (the four-panel "blk_all" artwork).
-  const insetPad = innerPad + innerWidth;
-  const metrics = brandOutlineTextMetrics(box, fmt, dieShape, insetPad);
-  const barThickness = Math.max(1.5, minDim * 0.022);
-  const barGap = metrics.wordmarkSize * 0.22;
-  const barAboveY = box.cy + metrics.wordmarkSize * 0.42 + barGap;
-  const barBelowY = box.cy - metrics.wordmarkSize * 0.58 - barGap;
-
-  if (dieShape === "circle") {
-    const contentRadius = minDim / 2 - insetPad;
-    for (const barY of [barAboveY, barBelowY]) {
-      const dy = barY - box.cy;
-      const halfW = Math.sqrt(Math.max(0, contentRadius * contentRadius - dy * dy)) * 0.94;
-      ops.push({ type: "rect", x: box.cx - halfW, y: barY - barThickness / 2, w: halfW * 2, h: barThickness, color: [0, 0, 0] });
-    }
-    const captionRadius = contentRadius * 0.72;
-    const captionFitSize = labelPdfFitCurvedFontSize(BRAND_TAGLINE_TEXT, captionRadius, 150, true, BRAND_TAGLINE_LS);
-    const captionSize = Math.max(4, Math.min(captionFitSize, metrics.wordmarkSize * 0.5));
     ops.push({
       type: "curvedtext",
       cx: box.cx,
       cy: box.cy,
-      radius: captionRadius,
+      radius: 91 * scale,
       text: BRAND_TAGLINE_TEXT,
-      font: "F2",
-      size: captionSize,
-      letterSpacing: captionSize * BRAND_TAGLINE_LS,
+      font: "F4",
+      size: 15.5 * scale,
+      letterSpacing: 2 * scale,
       side: "bottom",
     });
   } else {
-    const contentW = cellW - insetPad * 2;
-    const barHalfWidth = (contentW / 2) * 0.94;
-    for (const barY of [barAboveY, barBelowY]) {
-      ops.push({
-        type: "rect",
-        x: box.cx - barHalfWidth,
-        y: barY - barThickness / 2,
-        w: barHalfWidth * 2,
-        h: barThickness,
-        color: [0, 0, 0],
-      });
-    }
-    const captionFitSize = labelPdfFitFontSize(BRAND_TAGLINE_TEXT, contentW * 0.88, true, BRAND_TAGLINE_LS);
-    const captionSize = Math.max(4, Math.min(captionFitSize, metrics.wordmarkSize * 0.5));
+    const outerX = box.x0 + 0.75 * scale;
+    const outerY = box.y0 + 0.75 * scale;
+    const outerSide = 198.5 * scale;
+    const innerX = box.x0 + 30 * scale;
+    const innerY = box.y0 + 30 * scale;
+    const innerSide = 140 * scale;
+    pushEdgeToEdgeStrip(null);
+    ops.push({ type: "strokerect", x: outerX, y: outerY, w: outerSide, h: outerSide, color: PDF_BRAND_COLOR_RGB, lineWidth: 1.5 * scale });
+    ops.push({ type: "strokerect", x: innerX, y: innerY, w: innerSide, h: innerSide, color: PDF_BRAND_COLOR_RGB, lineWidth: 4 * scale });
+
     ops.push({
       type: "text",
       x: box.cx,
-      y: box.y0 + insetPad + captionSize * 0.32,
+      y: box.cy + (100 - 19.8) * scale,
+      text: BRAND_RETURN_TAGLINE,
+      font: "F5",
+      size: 14 * scale,
+      center: true,
+      letterSpacing: 1.6 * scale,
+    });
+    ops.push({
+      type: "text",
+      x: box.cx,
+      y: box.cy + (100 - 192) * scale,
       text: BRAND_TAGLINE_TEXT,
       font: "F2",
-      size: captionSize,
+      size: 15.5 * scale,
       center: true,
-      letterSpacing: captionSize * BRAND_TAGLINE_LS,
+      letterSpacing: 2 * scale,
     });
   }
 
   ops.push({
     type: "text",
     x: box.cx,
-    y: box.cy - metrics.wordmarkSize * 0.35,
+    y: box.cy + (100 - 114) * scale,
     text: BRAND_WORDMARK_TEXT,
-    font: "F2",
-    size: metrics.wordmarkSize,
+    font: "F4",
+    size: 32 * scale,
     blue: true,
     center: true,
-    letterSpacing: metrics.wordmarkSize * BRAND_WORDMARK_LS,
   });
   return ops;
 }
@@ -1879,8 +1899,12 @@ function pdfLabelOpsToContentStream(ops) {
     if (op.type !== "text") continue;
     let x = op.x;
     if (op.center) {
+      const str = String(op.text);
       const textWidth =
-        labelPdfTextWidth(op.text, op.size, op.font === "F2") + (op.letterSpacing || 0) * String(op.text).length;
+        op.font === "F4" || op.font === "F5"
+          ? str.split("").reduce((sum, ch) => sum + pdfEmbeddedFontCharWidth(op.font, ch) * op.size, 0) +
+            (op.letterSpacing || 0) * str.length
+          : labelPdfTextWidth(op.text, op.size, op.font === "F2") + (op.letterSpacing || 0) * str.length;
       x = op.x - textWidth / 2;
     }
     if (op.white) body += "1 1 1 rg\n";
@@ -1903,10 +1927,15 @@ function pdfLabelOpsToContentStream(ops) {
   // drawn in that reserved space.
   for (const op of ops) {
     if (op.type !== "curvedtext") continue;
+    const useRealWidths = op.font === "F4" || op.font === "F5";
     const bold = op.font === "F2";
     const baseCharW = op.size * (bold ? 0.66 : 0.56);
     const chars = String(op.text).split("");
-    const widths = chars.map((ch) => baseCharW * pdfCharRelativeWidth(ch) + (op.letterSpacing || 0));
+    const widths = chars.map((ch) =>
+      useRealWidths
+        ? pdfEmbeddedFontCharWidth(op.font, ch) * op.size + (op.letterSpacing || 0)
+        : baseCharW * pdfCharRelativeWidth(ch) + (op.letterSpacing || 0)
+    );
     const totalArc = widths.reduce((a, b) => a + b, 0);
     const totalAngleDeg = (totalArc / op.radius) * (180 / Math.PI);
     // "full" wraps all the way around a ring (e.g. the retro badge's
@@ -1972,11 +2001,11 @@ async function buildLabelSheetPdfBytes(entries, skipSlots, formatId) {
   // entirely with vector PDF ops — no raster image to embed for
   // either one — so the only images this sheet ever needs are the QR
   // codes themselves.
-  const images = qrImageDefs.map((im, i) => ({ ...im, objNum: 5 + i }));
+  const images = qrImageDefs.map((im, i) => ({ ...im, objNum: 12 + i }));
   const qrImageRefs = new Map(images.filter((im) => im.kind === "qr").map((im) => [im.payload, im]));
 
   const pages = pdfLayoutLabelSheetPages(entries, skipSlots, fmt);
-  const firstPageObjNum = 5 + images.length;
+  const firstPageObjNum = 12 + images.length;
   const pageObjNums = pages.map((_, i) => firstPageObjNum + i * 2);
   const contentObjNums = pages.map((_, i) => firstPageObjNum + i * 2 + 1);
 
@@ -1985,6 +2014,18 @@ async function buildLabelSheetPdfBytes(entries, skipSlots, formatId) {
     `2 0 obj\n<< /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(" ")}] /Count ${pages.length} >>\nendobj\n`,
     `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
     `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`,
+    // Kept defined even though nothing currently references F3 any
+    // more (the "please return to" tagline now uses the real,
+    // embedded Gelasio Italic font below instead) — harmless to leave
+    // in place and cheap insurance against breaking anything that
+    // might still expect object 5 to exist.
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>\nendobj\n`,
+    // F4 (Anton) and F5 (Gelasio Italic, weight 550) are the user's
+    // actual reference fonts, embedded and subsetted to just the
+    // glyphs the stickers use — see pdfEmbeddedTrueTypeFontObjects
+    // above for why a standard substitute font doesn't work here.
+    ...pdfEmbeddedTrueTypeFontObjects(6, 7, 8, "Anton", ANTON_FONT_B64, ANTON_WIDTHS, ANTON_FONT_METRICS),
+    ...pdfEmbeddedTrueTypeFontObjects(9, 10, 11, "GelasioItalic", GELASIO_ITALIC_FONT_B64, GELASIO_ITALIC_WIDTHS, GELASIO_ITALIC_FONT_METRICS),
   ];
   for (const im of images) {
     objects.push(
@@ -1998,7 +2039,7 @@ async function buildLabelSheetPdfBytes(entries, skipSlots, formatId) {
     const ops = pdfLabelPageOps(pageCells, qrImageRefs, fmt);
     const content = pdfLabelOpsToContentStream(ops);
     objects.push(
-      `${pageObjNums[i]} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${LABEL_PAGE_W} ${LABEL_PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject ${xObjResourceDict} >> /Contents ${contentObjNums[i]} 0 R >>\nendobj\n`
+      `${pageObjNums[i]} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${LABEL_PAGE_W} ${LABEL_PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 8 0 R /F5 11 0 R >> /XObject ${xObjResourceDict} >> /Contents ${contentObjNums[i]} 0 R >>\nendobj\n`
     );
     objects.push(`${contentObjNums[i]} 0 obj\n<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
   });
@@ -3019,7 +3060,17 @@ const brandStickerRingsTaglineWrapStyle = {
   right: 6,
   textAlign: "center",
 };
-const brandStickerRingsTaglineStyle = { ...brandStickerOutlineTaglineStyle, letterSpacing: 1.6 };
+// Italic serif, matching the printed PDF's Times-Italic "please
+// return to" (the wordmark and bottom caption stay plain bold sans,
+// on-screen and in the PDF alike).
+const brandStickerRingsTaglineStyle = {
+  ...brandStickerOutlineTaglineStyle,
+  letterSpacing: 1.6,
+  fontStyle: "italic",
+  fontFamily: "Georgia, 'Times New Roman', serif",
+  fontWeight: 500,
+  textTransform: "none",
+};
 // Black divider bar above/below the wordmark, and the bottom
 // "Convention Equipment" caption inside the inner ring — shared by
 // both the Rings and Final preview mocks, matching the PDF's shared
@@ -3068,7 +3119,18 @@ const brandStickerFinalTaglineWrapStyle = {
   right: 8,
   textAlign: "center",
 };
-const brandStickerFinalTaglineStyle = { ...brandStickerTaglineStyle, letterSpacing: 1.4 };
+const brandStickerFinalTaglineStyle = {
+  ...brandStickerTaglineStyle,
+  letterSpacing: 1.4,
+  fontStyle: "italic",
+  fontFamily: "Georgia, 'Times New Roman', serif",
+  fontWeight: 500,
+  textTransform: "none",
+  color: "#1a1a1a",
+  background: "#fff",
+  padding: "2px 6px",
+  borderRadius: 2,
+};
 
 // Sweep/Arc: a thin ring, heavier along the bottom — approximated
 // on-screen with uneven border weight (the real PDF uses a true arc).
@@ -3399,3 +3461,4 @@ const labelQueueChipRemoveStyle = {
   cursor: "pointer",
   padding: 0,
 };
+
