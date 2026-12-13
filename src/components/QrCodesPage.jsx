@@ -1024,7 +1024,7 @@ function pdfBrandStickerOpsOutlineRings(box, fmt, dieShape) {
       x: box.cx,
       y: box.cy + (100 - 192) * scale,
       text: BRAND_TAGLINE_TEXT,
-      font: "F2",
+      font: "F4",
       size: 15.5 * scale,
       center: true,
       letterSpacing: 2 * scale,
