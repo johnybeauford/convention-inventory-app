@@ -2190,7 +2190,9 @@ export function QrCodesPage({ items, updateItem }) {
 
   // Branding sticker design — fixed (see pdfBrandStickerOps), just a
   // shape choice and a quantity to add to the Label Sheet queue.
-  const [brandStickerShape, setBrandStickerShape] = useState("circle"); // circle | square
+  // Circle stock is no longer offered — every brand sticker prints on
+  // the square die now, in either ink style.
+  const brandStickerShape = "square";
   const [brandStickerCount, setBrandStickerCount] = useState("1");
   const [brandStickerStyle, setBrandStickerStyle] = useState("final"); // final | outlineRings
 
@@ -2361,26 +2363,6 @@ export function QrCodesPage({ items, updateItem }) {
         <div style={{ display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
           <BrandStickerPreview shape={brandStickerShape} style={brandStickerStyle} />
           <div style={{ flex: 1, minWidth: 200 }}>
-            <label style={S.fieldLabel}>Shape</label>
-            <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-              <button
-                type="button"
-                style={{ ...S.catTab, flex: 1, ...(brandStickerShape === "circle" ? S.catTabActive : {}) }}
-                onClick={() => setBrandStickerShape("circle")}
-              >
-                Circle
-              </button>
-              <button
-                type="button"
-                style={{ ...S.catTab, flex: 1, ...(brandStickerShape === "square" ? S.catTabActive : {}) }}
-                onClick={() => setBrandStickerShape("square")}
-              >
-                Square
-              </button>
-            </div>
-            <p style={{ ...S.tinyMuted, marginTop: -6, marginBottom: 14 }}>
-              Only matters on square/rectangular label stock — round label stock always prints it as a circle badge.
-            </p>
             <label style={S.fieldLabel}>Ink style</label>
             <div style={{ display: "flex", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
               {BRAND_STICKER_STYLES.map((s) => (
