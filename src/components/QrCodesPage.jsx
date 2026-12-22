@@ -218,14 +218,53 @@ function pdfEmbeddedFontCharWidth(font, ch) {
   return (w || 500) / 1000;
 }
 
+// Standard Adobe AFM character widths (1000-unit em space) for the
+// built-in, non-embedded PDF fonts F1 (Helvetica) and F2
+// (Helvetica-Bold) — used instead of a flat per-character average so
+// a string's measured width (and therefore its centering) is actually
+// correct for THAT string. A flat average is close enough for
+// wrapping (slightly early/late line breaks don't show), but for
+// centering two different short captions against the same point (e.g.
+// "Folding" above "Table (6ft)") it's exactly where a flat average
+// falls apart — narrow characters like "(", ")", "i", "l", "t" vs wide
+// ones like "m", "w", "M", "W" pull the real centered position
+// noticeably off from the flat-average guess, in different directions
+// for different strings, which is what made two wrapped lines of the
+// same label look misaligned with each other instead of both
+// centered on the same axis.
+const HELVETICA_WIDTHS_1000 = {
+  32: 278, 33: 278, 34: 355, 35: 556, 36: 556, 37: 889, 38: 667, 39: 191, 40: 333, 41: 333,
+  42: 389, 43: 584, 44: 278, 45: 333, 46: 278, 47: 278, 48: 556, 49: 556, 50: 556, 51: 556,
+  52: 556, 53: 556, 54: 556, 55: 556, 56: 556, 57: 556, 58: 278, 59: 278, 60: 584, 61: 584,
+  62: 584, 63: 556, 64: 1015, 65: 667, 66: 667, 67: 722, 68: 722, 69: 667, 70: 611, 71: 778,
+  72: 722, 73: 278, 74: 500, 75: 667, 76: 556, 77: 833, 78: 722, 79: 778, 80: 667, 81: 778,
+  82: 722, 83: 667, 84: 611, 85: 722, 86: 667, 87: 944, 88: 667, 89: 667, 90: 611, 91: 278,
+  92: 278, 93: 278, 94: 469, 95: 556, 96: 333, 97: 556, 98: 556, 99: 500, 100: 556, 101: 556,
+  102: 278, 103: 556, 104: 556, 105: 222, 106: 222, 107: 500, 108: 222, 109: 833, 110: 556,
+  111: 556, 112: 556, 113: 556, 114: 333, 115: 500, 116: 278, 117: 556, 118: 500, 119: 722,
+  120: 500, 121: 500, 122: 500, 123: 334, 124: 260, 125: 334, 126: 584,
+};
+const HELVETICA_BOLD_WIDTHS_1000 = {
+  32: 278, 33: 333, 34: 474, 35: 556, 36: 556, 37: 889, 38: 722, 39: 238, 40: 333, 41: 333,
+  42: 389, 43: 584, 44: 278, 45: 333, 46: 278, 47: 278, 48: 556, 49: 556, 50: 556, 51: 556,
+  52: 556, 53: 556, 54: 556, 55: 556, 56: 556, 57: 556, 58: 333, 59: 333, 60: 584, 61: 584,
+  62: 584, 63: 611, 64: 975, 65: 722, 66: 722, 67: 722, 68: 722, 69: 667, 70: 611, 71: 778,
+  72: 722, 73: 278, 74: 556, 75: 722, 76: 611, 77: 833, 78: 722, 79: 778, 80: 667, 81: 778,
+  82: 722, 83: 667, 84: 611, 85: 722, 86: 667, 87: 944, 88: 667, 89: 667, 90: 611, 91: 333,
+  92: 278, 93: 333, 94: 584, 95: 556, 96: 333, 97: 556, 98: 611, 99: 556, 100: 611, 101: 556,
+  102: 333, 103: 611, 104: 611, 105: 278, 106: 278, 107: 556, 108: 278, 109: 889, 110: 611,
+  111: 611, 112: 611, 113: 611, 114: 389, 115: 556, 116: 333, 117: 611, 118: 556, 119: 778,
+  120: 556, 121: 556, 122: 500, 123: 389, 124: 280, 125: 389, 126: 584,
+};
 function labelPdfTextWidth(text, size, bold) {
-  // Bold uppercase text (the sticker/label font) runs noticeably wider
-  // than the 0.56 average used for regular text, so it gets its own,
-  // more conservative factor — this matters a lot more here than it
-  // used to, now that the big 4x5 format renders this same text at
-  // 28pt instead of the ~10-14pt the smaller formats use, where a
-  // small per-character underestimate used to be too tiny to notice.
-  return String(text).length * size * (bold ? 0.66 : 0.56);
+  const table = bold ? HELVETICA_BOLD_WIDTHS_1000 : HELVETICA_WIDTHS_1000;
+  const str = String(text);
+  let total = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    total += (table[code] ?? 556) / 1000;
+  }
+  return total * size;
 }
 
 // Solves for the largest font size at which a fixed string (with
@@ -1751,18 +1790,58 @@ function pdfQrLabelOpsFrameBanner(box, fmt, ref, entry) {
     letterSpacing: wordmarkSize * 0.04,
   });
 
-  const qrSize = 84;
+  // Everything below the banner down to the border's inner bottom edge
+  // (mirroring the top inner gap) is up for grabs between the QR and
+  // the label — sized to use as much of it as it safely can for the
+  // QR, then hand the rest to the caption as one centered block
+  // instead of a fixed top-anchored couple of lines (which used to
+  // leave a dead strip of white under a short, one-line label).
+  const qrSize = 88;
   const qrY1 = bannerTop - bannerH - 3;
   const qrY0 = qrY1 - qrSize;
   if (ref) {
     ops.push({ type: "image", name: ref.resourceName, x: box.cx - qrSize / 2, y: qrY0, w: qrSize, h: qrSize });
   }
-  // Sized and spaced to use the clearance between the QR and the
-  // border's inner edge as fully as it safely can (checked against
-  // the longest labels items actually use) — bigger than the other
-  // QR styles' caption size, without touching the QR above it or the
-  // border below it, and without changing the QR's own size at all.
-  ops.push(...pdfQrLabelTextOps(box, qrY0, entry.label, 9, 2, 8, bannerW - 4));
+  const captionAreaTop = qrY0 - 2;
+  const captionAreaBottom = box.y0 + borderInset + innerGap;
+  // The QR code's own left/right edges are the reference lines the
+  // label sizes against — not the wider border/banner width — so the
+  // caption reads as "the QR's own caption" rather than overshooting
+  // out past it.
+  ops.push(...pdfQrLabelFitCaptionOps(box.cx, captionAreaTop, captionAreaBottom, entry.label, qrSize, 2));
+  return ops;
+}
+
+// Standard 11pt for every label (no per-label size search), bold, no
+// added letter-spacing — anchored just under the QR code itself
+// (a small fixed gap from its bottom edge) rather than centered in
+// whatever space is left down to the border, so it reads as sitting
+// directly under the QR instead of floating lower, closer to the
+// border, whenever the label is short enough to leave extra room.
+function pdfQrLabelFitCaptionOps(cx, areaTop, areaBottom, text, maxWidth, maxLines) {
+  const ops = [];
+  if (!text) return ops;
+  let size = 11;
+  let lines = labelPdfWrapText(text, maxWidth, size, true).slice(0, maxLines);
+  // Same safety valve as the fit-search version: an unsplittable word
+  // wider than maxWidth even at 11pt is shrunk only for that one line,
+  // rather than left to run past the QR's edges.
+  if (lines.some((l) => labelPdfTextWidth(l, size, true) > maxWidth)) {
+    const widestPerUnit = Math.max(...lines.map((l) => labelPdfTextWidth(l, 1, true)));
+    size = Math.min(size, Math.max(3, maxWidth / widestPerUnit));
+    lines = labelPdfWrapText(text, maxWidth, size, true).slice(0, maxLines);
+  }
+  const lineH = size + 2;
+  // Baseline of the first line, placed so the TOP of its glyphs sits a
+  // small, fixed clearance below areaTop (the QR's own bottom edge) —
+  // 0.8*lineH approximates how far a line's own top sits above its
+  // baseline for this font/size, same ratio used elsewhere for this
+  // font's vertical positioning.
+  let ty = areaTop - lineH * 0.8;
+  for (const line of lines) {
+    ops.push({ type: "text", x: cx, y: ty, text: line, font: "F2", size, center: true });
+    ty -= lineH;
+  }
   return ops;
 }
 
