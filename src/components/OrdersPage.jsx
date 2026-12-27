@@ -231,43 +231,22 @@ function OrderCard({ order, volunteerNames, volunteers, reviewerNames, currentVo
   const [checklistLightbox, setChecklistLightbox] = useState(null); // { src, name } | null
 
   // Builds a real PDF of this order (see buildOrderPrintPdfBytes below)
-  // and hands it straight to the device's native share sheet — rather
-  // than opening our own page with a "Print" button on it and relying
-  // on window.print() to fire. That approach went through two
-  // iterations (a same-page print, then a new-tab print) and both
-  // ran into some form of iOS silently refusing to trigger printing
-  // from script — first in installed/home-screen mode, then again
-  // from a tab opened via window.open. Going straight to the OS share
-  // sheet with an actual PDF file sidesteps all of that: sharing a
-  // real file is a native platform feature, not something a webpage's
-  // JavaScript can get blocked from triggering, and "Print" is one of
-  // the share sheet's own built-in options for a PDF.
-  //
-  // Where the Web Share API (with file support) isn't available —
-  // most desktop browsers — this falls back to just opening the PDF
-  // in a new tab instead. Browsers render PDFs with their own native
-  // viewer there, which has its own Print/Share controls built in, so
-  // printing still works without depending on any print call of ours.
+  // and opens it directly in the browser's own PDF viewer, which has
+  // its own plain print icon going straight to the OS print dialog —
+  // the computer's actually-installed printers, with the normal print
+  // options. This used to go through the Web Share API first (the
+  // device's full share sheet — Messages, Mail, Save to Files, every
+  // other share target, with "Print" buried in the middle), which was
+  // chosen over window.print() specifically because iOS was found to
+  // silently refuse to trigger printing from script — first for a
+  // same-page print, then again from a tab opened via window.open.
+  // That history is about a SCRIPT calling print() being blocked, not
+  // about the user manually tapping the print icon inside a PDF the
+  // browser is already displaying — opening the PDF this way (no
+  // scripted print() call anywhere here) should still sidestep that
+  // issue while skipping the share-sheet detour.
   async function handlePrintOrder() {
     const pdfBytes = buildOrderPrintPdfBytes(order);
-    const safeName = (order.requesterName || "Unnamed requester").replace(/[\\/:*?"<>|]/g, "");
-    const fileName = `Order - ${safeName}.pdf`;
-
-    if (typeof navigator.canShare === "function") {
-      try {
-        const file = new File([pdfBytes], fileName, { type: "application/pdf" });
-        if (navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: fileName });
-          return;
-        }
-      } catch (err) {
-        // The person backing out of the share sheet lands here too (an
-        // AbortError) — don't also pop open a new tab underneath it in
-        // that case. Anything else (a real failure) falls through to
-        // the new-tab fallback below instead of silently doing nothing.
-        if (err && err.name === "AbortError") return;
-      }
-    }
 
     const blob = new Blob([pdfBytes], { type: "application/pdf" });
     const url = URL.createObjectURL(blob);
