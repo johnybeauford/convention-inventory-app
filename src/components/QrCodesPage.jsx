@@ -2341,6 +2341,10 @@ export function QrCodesPage({ items, updateItem }) {
   const [usedSlots, setUsedSlots] = useState(() => new Set());
   const [buildingLabelSheet, setBuildingLabelSheet] = useState(false);
   const [buildingAlignmentTest, setBuildingAlignmentTest] = useState(false);
+  // Collapsed by default — the alignment test and the "already used on
+  // this sheet" grid-marking tool are one-time/occasional setup steps,
+  // not something to show every time alongside the actual print button.
+  const [labelSheetAdvancedOpen, setLabelSheetAdvancedOpen] = useState(false);
 
   // Only one label stock is supported today, so there's nothing to
   // pick between — this is just a readable alias for it.
@@ -2399,20 +2403,16 @@ export function QrCodesPage({ items, updateItem }) {
     setBuildingLabelSheet(true);
     try {
       const pdfBytes = await buildLabelSheetPdfBytes(labelQueue, usedSlots, effectiveLabelFormatId);
-      const fileName = `Label Sheet - ${labelQueue.length} labels.pdf`;
 
-      if (typeof navigator.canShare === "function") {
-        try {
-          const file = new File([pdfBytes], fileName, { type: "application/pdf" });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: fileName });
-            return;
-          }
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-        }
-      }
-
+      // Opens straight into the browser's own PDF viewer, which has a
+      // plain print icon that goes directly to the OS print dialog —
+      // showing the computer's actually-installed printers, with the
+      // usual print options (copies, page range, etc.). Deliberately
+      // NOT using the Web Share API here: on a phone, navigator.share()
+      // pops the full OS share sheet (Messages, Mail, Save to Files,
+      // AirDrop, every other share target the device has) just to find
+      // "Print" buried in the middle of it — a detour when printing is
+      // the only thing this button is for.
       const blob = new Blob([pdfBytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const win = window.open(url, "_blank");
@@ -2434,20 +2434,11 @@ export function QrCodesPage({ items, updateItem }) {
     setBuildingAlignmentTest(true);
     try {
       const pdfBytes = buildLabelAlignmentTestPdfBytes(effectiveLabelFormatId);
-      const fileName = `Alignment Test - ${effectiveLabelFormat.label}.pdf`;
 
-      if (typeof navigator.canShare === "function") {
-        try {
-          const file = new File([pdfBytes], fileName, { type: "application/pdf" });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: fileName });
-            return;
-          }
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-        }
-      }
-
+      // Same reasoning as handlePrintLabelSheet above: open directly
+      // into the browser's PDF viewer rather than through the Web
+      // Share API's full OS share sheet, so "Print" is the very next
+      // click instead of one option among many.
       const blob = new Blob([pdfBytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const win = window.open(url, "_blank");
@@ -2599,46 +2590,10 @@ export function QrCodesPage({ items, updateItem }) {
               <button style={S.addItemBtn} disabled={buildingLabelSheet} onClick={handlePrintLabelSheet}>
                 {buildingLabelSheet ? "Building…" : "Print Label Sheet"}
               </button>
-              <button
-                type="button"
-                style={S.secondaryBtn}
-                disabled={buildingAlignmentTest}
-                onClick={handlePrintAlignmentTest}
-                title="Print a plain-paper outline sheet to check it lines up with your real labels before printing on them"
-              >
-                {buildingAlignmentTest ? "Building…" : "Print Alignment Test"}
-              </button>
               <button style={S.secondaryBtn} onClick={clearLabelQueue}>
                 Clear
               </button>
             </div>
-          </div>
-
-          <div style={{ marginTop: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 11, color: "#2471a3", fontWeight: 700 }}>
-                Already used on this sheet (tap to mark):
-              </span>
-              {usedSlots.size > 0 && (
-                <button
-                  type="button"
-                  style={{
-                    background: "none",
-                    border: "none",
-                    padding: 0,
-                    color: "#2471a3",
-                    fontSize: 11,
-                    fontWeight: 700,
-                    textDecoration: "underline",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setUsedSlots(new Set())}
-                >
-                  Clear marks ({usedSlots.size})
-                </button>
-              )}
-            </div>
-            <LabelSheetUsedGrid fmt={effectiveLabelFormat} usedSlots={usedSlots} onToggle={toggleUsedSlot} />
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
@@ -2653,14 +2608,76 @@ export function QrCodesPage({ items, updateItem }) {
               </span>
             ))}
           </div>
-          <p style={{ fontSize: 11, color: "#6a8bab", marginTop: 8, marginBottom: 0 }}>
-            Formatted for {effectiveLabelFormat.label} sheets ({effectiveLabelFormat.cols} across,{" "}
-            {effectiveLabelFormat.rows} down). This size's grid hasn't been checked against a real printed sheet
-            yet — worth running one test page before buying a full box.{" "}
-            "Print Label Sheet" opens your device's share sheet so you can print or save it. The first time you use a
-            new box of labels, try "Print Alignment Test" first — print it on plain paper and hold it up to a light
-            against a real label sheet to confirm the outlines line up before printing on the labels themselves.
-          </p>
+
+          <button
+            type="button"
+            onClick={() => setLabelSheetAdvancedOpen((v) => !v)}
+            style={{
+              background: "none",
+              border: "none",
+              padding: 0,
+              marginTop: 10,
+              color: "#2471a3",
+              fontSize: 11,
+              fontWeight: 700,
+              textDecoration: "underline",
+              cursor: "pointer",
+            }}
+          >
+            {labelSheetAdvancedOpen ? "Fewer options" : "More options"}
+          </button>
+
+          {labelSheetAdvancedOpen && (
+            <>
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  style={S.secondaryBtn}
+                  disabled={buildingAlignmentTest}
+                  onClick={handlePrintAlignmentTest}
+                  title="Print a plain-paper outline sheet to check it lines up with your real labels before printing on them"
+                >
+                  {buildingAlignmentTest ? "Building…" : "Print Alignment Test"}
+                </button>
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 11, color: "#2471a3", fontWeight: 700 }}>
+                    Already used on this sheet (tap to mark):
+                  </span>
+                  {usedSlots.size > 0 && (
+                    <button
+                      type="button"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        color: "#2471a3",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textDecoration: "underline",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => setUsedSlots(new Set())}
+                    >
+                      Clear marks ({usedSlots.size})
+                    </button>
+                  )}
+                </div>
+                <LabelSheetUsedGrid fmt={effectiveLabelFormat} usedSlots={usedSlots} onToggle={toggleUsedSlot} />
+              </div>
+
+              <p style={{ fontSize: 11, color: "#6a8bab", marginTop: 8, marginBottom: 0 }}>
+                Formatted for {effectiveLabelFormat.label} sheets ({effectiveLabelFormat.cols} across,{" "}
+                {effectiveLabelFormat.rows} down). This size's grid hasn't been checked against a real printed sheet
+                yet — worth running one test page before buying a full box.{" "}
+                "Print Label Sheet" opens it in a new tab for you to print. The first time you use a new box of
+                labels, try "Print Alignment Test" first — print it on plain paper and hold it up to a light against
+                a real label sheet to confirm the outlines line up before printing on the labels themselves.
+              </p>
+            </>
+          )}
         </div>
       )}
 
