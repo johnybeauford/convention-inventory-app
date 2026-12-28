@@ -134,13 +134,29 @@ const BRAND_STICKER_STYLE_LABELS = Object.fromEntries(BRAND_STICKER_STYLES.map((
 
 // Label-sheet format — Letter (8.5x11), 2"x2" square cells. Avery
 // 22806 ("Print-to-the-Edge Square Labels") is the only stock this
-// prints to now: 12 per sheet, 3 across x 4 down. Avery's own site
-// doesn't publish exact margin/pitch numbers for it, so this starts
-// from a plain centered grid and needs a "Print Alignment Test" page
-// checked against a real sheet before trusting it for a full batch —
-// if it's off, nudge marginX/marginY below by however many points it's
-// off by. QR codes print here too — a QR code is itself square, so
-// this die-cut shape never clips one.
+// prints to now: 12 per sheet, 3 across x 4 down.
+//
+// gapX/gapY/marginX/marginY below come from Avery's own blank
+// template for this stock (a Word .doc table with bookmarks named
+// "Blank_MP1_panelN" — Avery's internal template-panel naming),
+// cross-checked against where its borders actually land when that
+// template is rendered to a page (not just the stated page-margin
+// value in its XML, which turned out NOT to match: the doc's section
+// properties say a 1025-twip left margin, but rendering the real
+// template at 600dpi and measuring the border pixels directly shows
+// the grid actually starting 900 twips from the left edge — so the
+// measured, rendered position is what's used here, not the stated
+// XML margin). Cell size, gaps and top margin all matched their
+// stated XML values exactly: column gutter 900 twips, row gutter 839
+// twips, top margin 900 twips (twips are 1/20 pt, so /20 gives the
+// point values below). Net result is a grid centered on the page both
+// ways (45pt margin on all four sides), with horizontal pitch 189pt
+// (2.625") and vertical pitch 185.95pt (2.5826") — both standard Avery
+// label pitches. Still worth a "Print Alignment Test" page against a
+// real sheet before trusting a full batch, since manufacturing
+// tolerances on die-cut labels vary — but this is measured from the
+// manufacturer's own template, not a guess. QR codes print here too —
+// a QR code is itself square, so this die-cut shape never clips one.
 const LABEL_FORMATS = {
   avery22806: {
     id: "avery22806",
@@ -151,21 +167,27 @@ const LABEL_FORMATS = {
     rows: 4,
     cellW: 144,
     cellH: 144,
+    gapX: 45, // 900 twips / 20 — column gutter between labels
+    gapY: 41.95, // 839 twips / 20 — row gutter between labels
+    marginX: 45, // measured left edge of column 1 (not the stale 1025-twip XML value — see above)
+    marginY: 45, // 900 twips / 20 — top edge of row 1 (measured from page top)
   },
 };
-// Derive the format's margins from its grid so the cells are always
-// centered on the sheet, rather than hand-maintaining margins that
-// could drift out of sync with cols/rows/cellW/cellH above. gapX/gapY
-// (an explicit gap between columns/rows, on top of the cell size
-// itself) default to 0 — plain touching cells, which is correct for
-// this format today.
+// Derives pitch from cell size + gap; marginX/marginY are used as
+// given above when the format states them (as avery22806 now does,
+// from the real template), and only auto-centered as a fallback for a
+// format that doesn't supply its own.
 for (const fmt of Object.values(LABEL_FORMATS)) {
   const gapX = fmt.gapX || 0;
   const gapY = fmt.gapY || 0;
   fmt.pitchX = fmt.cellW + gapX;
   fmt.pitchY = fmt.cellH + gapY;
-  fmt.marginX = (LABEL_PAGE_W - (fmt.cols * fmt.cellW + (fmt.cols - 1) * gapX)) / 2;
-  fmt.marginY = (LABEL_PAGE_H - (fmt.rows * fmt.cellH + (fmt.rows - 1) * gapY)) / 2;
+  if (fmt.marginX == null) {
+    fmt.marginX = (LABEL_PAGE_W - (fmt.cols * fmt.cellW + (fmt.cols - 1) * gapX)) / 2;
+  }
+  if (fmt.marginY == null) {
+    fmt.marginY = (LABEL_PAGE_H - (fmt.rows * fmt.cellH + (fmt.rows - 1) * gapY)) / 2;
+  }
   fmt.perSheet = fmt.cols * fmt.rows;
 }
 
