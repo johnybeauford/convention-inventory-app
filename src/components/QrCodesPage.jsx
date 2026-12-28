@@ -2347,6 +2347,14 @@ export function QrCodesPage({ items, updateItem }) {
   const brandStickerShape = "square";
   const [brandStickerCount, setBrandStickerCount] = useState("1");
   const [brandStickerStyle, setBrandStickerStyle] = useState("final"); // final | outlineRings
+  // Off by default: the common case is just printing a full, fresh
+  // sheet of 12 of whichever ink style is currently selected. Turning
+  // this on swaps that quick "Print Full Sheet" button out for the
+  // quantity field + "Add to Label Sheet" below, for someone who only
+  // needs a handful and wants to use the label-queue's "already used
+  // on this sheet" grid to grey out the slots already spoken for.
+  const [brandStickerSpecificQty, setBrandStickerSpecificQty] = useState(false);
+  const [buildingBrandStickerSheet, setBuildingBrandStickerSheet] = useState(false);
 
   // ---- "Print on Label Sheets" queue --------------------------------
   // A separate, additive flow: items here get added from various spots
@@ -2406,6 +2414,38 @@ export function QrCodesPage({ items, updateItem }) {
     addToLabelQueue(
       Array.from({ length: n }, () => ({ type: "brand", shape: brandStickerShape, style: brandStickerStyle }))
     );
+  }
+
+  // Quick one-click "print a full sheet" path, separate from the
+  // label-queue flow below — reads brandStickerShape/brandStickerStyle
+  // fresh at click time (plain component state, not anything cached
+  // from an earlier click), so whichever Ink style tab is selected
+  // right now is what prints, even if this is run again later in a
+  // separate print session with a different tab selected. Always a
+  // full, fresh sheet (no "already used" slots skipped) — that's what
+  // the quantity toggle above the "How many?" field is for instead.
+  async function handlePrintBrandStickerSheet() {
+    if (buildingBrandStickerSheet) return;
+    setBuildingBrandStickerSheet(true);
+    try {
+      const entries = Array.from({ length: effectiveLabelFormat.perSheet }, () => ({
+        type: "brand",
+        shape: brandStickerShape,
+        style: brandStickerStyle,
+      }));
+      const pdfBytes = await buildLabelSheetPdfBytes(entries, new Set(), effectiveLabelFormatId);
+      const blob = new Blob([pdfBytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank");
+      if (!win) {
+        window.alert("Your browser blocked opening the sticker sheet. Please allow pop-ups for this site and try again.");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (err) {
+      window.alert("Something went wrong building the sticker sheet PDF. Please try again.");
+    } finally {
+      setBuildingBrandStickerSheet(false);
+    }
   }
 
   function removeFromLabelQueue(qkey) {
@@ -2522,20 +2562,77 @@ export function QrCodesPage({ items, updateItem }) {
             <p style={{ ...S.tinyMuted, marginTop: -6, marginBottom: 14 }}>
               {BRAND_STICKER_STYLES.find((s) => s.id === brandStickerStyle)?.hint}
             </p>
-            <label style={S.fieldLabel}>
-              How many?
-              <input
-                style={S.fieldInput}
-                type="number"
-                min="1"
-                value={brandStickerCount}
-                onChange={(e) => setBrandStickerCount(e.target.value)}
-                onFocus={(e) => e.target.select()}
-              />
-            </label>
-            <button style={{ ...addToLabelBtnStyle, marginTop: 10 }} onClick={addBrandStickersToLabelQueue}>
-              + Add to Label Sheet
-            </button>
+
+            {!brandStickerSpecificQty ? (
+              <>
+                <button
+                  style={{ ...addToLabelBtnStyle, marginTop: 10 }}
+                  disabled={buildingBrandStickerSheet}
+                  onClick={handlePrintBrandStickerSheet}
+                >
+                  {buildingBrandStickerSheet ? "Building…" : `Print Full Sheet (${effectiveLabelFormat.perSheet})`}
+                </button>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setBrandStickerSpecificQty(true)}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      marginTop: 10,
+                      color: "#2471a3",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      textDecoration: "underline",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Only need a few? Pick a specific quantity
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label style={S.fieldLabel}>
+                  How many?
+                  <input
+                    style={S.fieldInput}
+                    type="number"
+                    min="1"
+                    value={brandStickerCount}
+                    onChange={(e) => setBrandStickerCount(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                  />
+                </label>
+                <button style={{ ...addToLabelBtnStyle, marginTop: 10 }} onClick={addBrandStickersToLabelQueue}>
+                  + Add to Label Sheet
+                </button>
+                <p style={{ ...S.tinyMuted, marginTop: 8, marginBottom: 0 }}>
+                  Adds to the label sheet queue below — use "More options" there to grey out any squares already
+                  used on your physical sheet before printing.
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setBrandStickerSpecificQty(false)}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      marginTop: 10,
+                      color: "#2471a3",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      textDecoration: "underline",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Print a full sheet instead
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
