@@ -11,12 +11,6 @@ const BRAND_BLUE = "#0072CE";
 // section headers in the browsing list.
 const RIBBON_BLUE = "#4DA6E0";
 
-function clearPrintMarks() {
-  document.querySelectorAll(".qr-print-only, .qr-print-only-group").forEach((el) => {
-    el.classList.remove("qr-print-only", "qr-print-only-group");
-  });
-}
-
 // Turns a department name into a safe DOM id for the "jump to group" nav.
 function deptSlug(name) {
   return "qr-dept-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -37,64 +31,6 @@ function codesForItem(item) {
     }));
   }
   return [{ key: item.id, payload: JSON.stringify({ name: item.name }), label: item.name }];
-}
-
-// Prints every code on the page, across every item in the whole catalog
-// (regardless of search filter or which accordions happen to be open),
-// as a dense, bare grid grouped by department — no forms, no per-item
-// headers, no per-code labels, just codes and a small department line,
-// to fit as many as possible on each page.
-function printAll() {
-  clearPrintMarks();
-  document.body.classList.add("print-all-mode");
-  // Forces the class change to apply synchronously before printing —
-  // without this, some browsers can defer it to the next paint, so
-  // print can fire using stale styles that still show the whole page.
-  void document.body.offsetHeight;
-  const cleanup = () => {
-    document.body.classList.remove("print-all-mode");
-    window.removeEventListener("afterprint", cleanup);
-  };
-  window.addEventListener("afterprint", cleanup);
-  window.print();
-}
-
-// Prints one or more specific codes/stickers by their key, hiding
-// everything else that would otherwise show on the page.
-function printCodes(keys) {
-  clearPrintMarks();
-  const found = keys.map((k) => document.querySelector(`.qr-print-card[data-key="${k}"]`)).filter(Boolean);
-  if (found.length === 0) return;
-  found.forEach((el) => el.classList.add("qr-print-only"));
-  const cleanup = () => {
-    clearPrintMarks();
-    window.removeEventListener("afterprint", cleanup);
-  };
-  window.addEventListener("afterprint", cleanup);
-  window.print();
-}
-
-// Prints just one specific code, wherever it is.
-function printOneCode(key) {
-  printCodes([key]);
-}
-
-// Prints every code belonging to one or more items — used for both
-// "Print All" on a single item's header and "Print Selected" across a
-// custom group, since both just mark a set of items to keep visible.
-function printItemGroups(itemIds) {
-  clearPrintMarks();
-  const found = itemIds
-    .map((id) => document.querySelector(`.accordion-item[data-item-id="${id}"]`))
-    .filter(Boolean);
-  if (found.length === 0) return;
-  found.forEach((el) => el.classList.add("qr-print-only-group"));
-  const cleanup = () => {
-    clearPrintMarks();
-    window.removeEventListener("afterprint", cleanup);
-  };
-  window.addEventListener("afterprint", cleanup);
-  window.print();
 }
 
 // ---------------------------------------------------------------
@@ -1770,15 +1706,11 @@ function pdfQrLabelOpsFrameBanner(box, fmt, ref, entry) {
   const ops = [];
   const pad = 4;
   const borderInset = pad + 2; // matches the blue border's own inset below
-  ops.push({
-    type: "strokerect",
-    x: box.x0 + pad / 2,
-    y: box.y0 + pad / 2,
-    w: fmt.cellW - pad,
-    h: fmt.cellH - pad,
-    color: [0, 0, 0],
-    lineWidth: 1.2,
-  });
+  // No outer black border here on purpose — the label stock is already
+  // die-cut at the cell edge, so a drawn border that close to it just
+  // prints as a visible "cut outline" ghosting the real cut, rather
+  // than looking like part of the design. The blue border below is
+  // the actual intended frame.
   ops.push({
     type: "strokerect",
     x: box.x0 + borderInset,
@@ -2371,6 +2303,7 @@ export function QrCodesPage({ items, updateItem }) {
   const [usedSlots, setUsedSlots] = useState(() => new Set());
   const [buildingLabelSheet, setBuildingLabelSheet] = useState(false);
   const [buildingAlignmentTest, setBuildingAlignmentTest] = useState(false);
+  const [buildingQrPdf, setBuildingQrPdf] = useState(false);
   // Collapsed by default — the alignment test and the "already used on
   // this sheet" grid-marking tool are one-time/occasional setup steps,
   // not something to show every time alongside the actual print button.
@@ -2407,6 +2340,50 @@ export function QrCodesPage({ items, updateItem }) {
     const entries = [];
     for (const it of its) entries.push(...codesForItem(it).map((c) => ({ type: "qr", payload: c.payload, label: c.label })));
     addToLabelQueue(entries);
+  }
+
+  // Flattens one or more item ids into their {key,payload,label} codes
+  // (codesForItem, same helper the bare print-all grid and the label
+  // queue both already use) — shared by every "print these QR codes"
+  // button below so they all build the exact same shape of entry.
+  function codesForItemIds(ids) {
+    const its = sorted.filter((it) => ids.includes(it.id));
+    const out = [];
+    for (const it of its) out.push(...codesForItem(it));
+    return out;
+  }
+
+  // Replaces the old window.print()-driven QR printing (CSS classes
+  // toggled on the live page, then window.print() to pop the
+  // browser's own print dialog over whatever happened to be visible)
+  // with the same real-PDF pipeline the Branding Stickers and Label
+  // Sheet buttons use: the printed page is just the QR codes
+  // themselves, laid out on the same Avery label-sheet geometry, with
+  // no system print dialog forced open — it opens in a new tab like
+  // any other PDF here, for the person to print (or not) on their own.
+  async function printQrCodesPdf(codes) {
+    if (!codes || codes.length === 0 || buildingQrPdf) return;
+    // Open synchronously, before the PDF-building await below — see
+    // the matching comment on handlePrintBrandStickerSheet for why.
+    const win = window.open("", "_blank");
+    setBuildingQrPdf(true);
+    try {
+      const entries = codes.map((c) => ({ type: "qr", payload: c.payload, label: c.label }));
+      const pdfBytes = await buildLabelSheetPdfBytes(entries, new Set(), effectiveLabelFormatId);
+      const blob = new Blob([pdfBytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      if (win) {
+        win.location.href = url;
+      } else {
+        window.alert("Your browser blocked opening the QR codes. Please allow pop-ups for this site and try again.");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (err) {
+      if (win) win.close();
+      window.alert("Something went wrong building the QR code PDF. Please try again.");
+    } finally {
+      setBuildingQrPdf(false);
+    }
   }
 
   function addBrandStickersToLabelQueue() {
@@ -2653,8 +2630,12 @@ export function QrCodesPage({ items, updateItem }) {
 
       <div style={S.adminBar}>
         <h2 style={S.cardTitle}>Printable QR Codes</h2>
-        <button style={S.addItemBtn} onClick={printAll}>
-          Print All QR Codes
+        <button
+          style={S.addItemBtn}
+          disabled={buildingQrPdf}
+          onClick={() => printQrCodesPdf(departmentPrintGroups.flatMap((g) => g.codes))}
+        >
+          {buildingQrPdf ? "Building…" : "Print All QR Codes"}
         </button>
       </div>
 
@@ -2697,8 +2678,12 @@ export function QrCodesPage({ items, updateItem }) {
             {selectedIds.length} item{selectedIds.length > 1 ? "s" : ""} selected
           </span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button style={S.addItemBtn} onClick={() => printItemGroups(selectedIds)}>
-              Print Selected
+            <button
+              style={S.addItemBtn}
+              disabled={buildingQrPdf}
+              onClick={() => printQrCodesPdf(codesForItemIds(selectedIds))}
+            >
+              {buildingQrPdf ? "Building…" : "Print Selected"}
             </button>
             <button style={addToLabelBtnStyle} onClick={addSelectedToLabelQueue}>
               + Add to Label Sheet
@@ -2840,11 +2825,11 @@ export function QrCodesPage({ items, updateItem }) {
                     {group.department}
                   </span>
                   <button
-                    style={{ ...deptPrintBtnStyle, ...(deptSelectedIds.length === 0 ? S.btnDisabled : {}) }}
-                    disabled={deptSelectedIds.length === 0}
+                    style={{ ...deptPrintBtnStyle, ...(deptSelectedIds.length === 0 || buildingQrPdf ? S.btnDisabled : {}) }}
+                    disabled={deptSelectedIds.length === 0 || buildingQrPdf}
                     onClick={(e) => {
                       e.stopPropagation();
-                      printItemGroups(deptSelectedIds);
+                      printQrCodesPdf(codesForItemIds(deptSelectedIds));
                     }}
                   >
                     Print Selected{deptSelectedIds.length > 0 ? ` (${deptSelectedIds.length})` : ""}
@@ -2895,13 +2880,14 @@ export function QrCodesPage({ items, updateItem }) {
                             />
                           </label>
                           <button
-                            style={printGroupBtnStyle}
+                            style={{ ...printGroupBtnStyle, ...(buildingQrPdf ? S.btnDisabled : {}) }}
+                            disabled={buildingQrPdf}
                             onClick={(e) => {
                               e.stopPropagation();
-                              printItemGroups([item.id]);
+                              printQrCodesPdf(codes);
                             }}
                           >
-                            Print All
+                            {buildingQrPdf ? "Building…" : "Print All"}
                           </button>
                           <button
                             style={addToLabelBtnStyle}
@@ -2924,8 +2910,13 @@ export function QrCodesPage({ items, updateItem }) {
                               <div className="qr-brand-header" style={brandHeaderStyle}>CEPC-Lubbock</div>
                               <QRBox payload={entry.payload} color={BRAND_BLUE} />
                               <div className="qr-code-label" style={qrLabelStyle}>{entry.label}</div>
-                              <button className="no-print" style={printOneBtnStyle} onClick={() => printOneCode(entry.key)}>
-                                Print This Code
+                              <button
+                                className="no-print"
+                                style={{ ...printOneBtnStyle, ...(buildingQrPdf ? S.btnDisabled : {}) }}
+                                disabled={buildingQrPdf}
+                                onClick={() => printQrCodesPdf([entry])}
+                              >
+                                {buildingQrPdf ? "Building…" : "Print This Code"}
                               </button>
                               <button
                                 className="no-print"
