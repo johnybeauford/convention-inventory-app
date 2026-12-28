@@ -2426,6 +2426,17 @@ export function QrCodesPage({ items, updateItem }) {
   // the quantity toggle above the "How many?" field is for instead.
   async function handlePrintBrandStickerSheet() {
     if (buildingBrandStickerSheet) return;
+    // Open the tab SYNCHRONOUSLY, in the same tick as the click,
+    // before anything is awaited — Safari (and some other browsers)
+    // only allows window.open() to bypass the popup blocker when it's
+    // called directly inside a user gesture's own call stack. Building
+    // the PDF needs an await (QR rendering is async), so if we waited
+    // until after that to call window.open(), the gesture would have
+    // already "expired" and the call would get silently blocked — no
+    // error, nothing visible, just nothing happens, which is exactly
+    // what was reported. Opening a blank tab first and later pointing
+    // it at the real PDF keeps it inside the gesture.
+    const win = window.open("", "_blank");
     setBuildingBrandStickerSheet(true);
     try {
       const entries = Array.from({ length: effectiveLabelFormat.perSheet }, () => ({
@@ -2436,12 +2447,14 @@ export function QrCodesPage({ items, updateItem }) {
       const pdfBytes = await buildLabelSheetPdfBytes(entries, new Set(), effectiveLabelFormatId);
       const blob = new Blob([pdfBytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
-      const win = window.open(url, "_blank");
-      if (!win) {
+      if (win) {
+        win.location.href = url;
+      } else {
         window.alert("Your browser blocked opening the sticker sheet. Please allow pop-ups for this site and try again.");
       }
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (err) {
+      if (win) win.close();
       window.alert("Something went wrong building the sticker sheet PDF. Please try again.");
     } finally {
       setBuildingBrandStickerSheet(false);
@@ -2456,33 +2469,34 @@ export function QrCodesPage({ items, updateItem }) {
     setLabelQueue([]);
   }
 
-  // Same Web-Share-API-first, blob-fallback pattern already proven out
-  // for printing orders (see handlePrintOrder in OrdersPage.jsx) —
-  // hands a real PDF file straight to the OS share sheet, which has
-  // its own native Print option, rather than relying on window.print().
+  // Opens straight into the browser's own PDF viewer, which has a
+  // plain print icon that goes directly to the OS print dialog —
+  // showing the computer's actually-installed printers, with the
+  // usual print options (copies, page range, etc.). Deliberately NOT
+  // using the Web Share API here: on a phone, navigator.share() pops
+  // the full OS share sheet (Messages, Mail, Save to Files, AirDrop,
+  // every other share target the device has) just to find "Print"
+  // buried in the middle of it — a detour when printing is the only
+  // thing this button is for.
   async function handlePrintLabelSheet() {
     if (labelQueue.length === 0 || buildingLabelSheet) return;
+    // See the matching comment in handlePrintBrandStickerSheet above:
+    // the tab has to open synchronously, before the PDF-building await
+    // below, or the popup blocker silently eats it.
+    const win = window.open("", "_blank");
     setBuildingLabelSheet(true);
     try {
       const pdfBytes = await buildLabelSheetPdfBytes(labelQueue, usedSlots, effectiveLabelFormatId);
-
-      // Opens straight into the browser's own PDF viewer, which has a
-      // plain print icon that goes directly to the OS print dialog —
-      // showing the computer's actually-installed printers, with the
-      // usual print options (copies, page range, etc.). Deliberately
-      // NOT using the Web Share API here: on a phone, navigator.share()
-      // pops the full OS share sheet (Messages, Mail, Save to Files,
-      // AirDrop, every other share target the device has) just to find
-      // "Print" buried in the middle of it — a detour when printing is
-      // the only thing this button is for.
       const blob = new Blob([pdfBytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
-      const win = window.open(url, "_blank");
-      if (!win) {
+      if (win) {
+        win.location.href = url;
+      } else {
         window.alert("Your browser blocked opening the label sheet. Please allow pop-ups for this site and try again.");
       }
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (err) {
+      if (win) win.close();
       window.alert("Something went wrong building the label sheet PDF. Please try again.");
     } finally {
       setBuildingLabelSheet(false);
